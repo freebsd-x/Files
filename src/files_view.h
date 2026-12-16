@@ -3,6 +3,7 @@
 // How Files shows a folder: in which order, which of it, and the words in its columns.
 // No window in here, so it can be tested by itself.
 
+#include "xkit/file_names.h"
 #include <algorithm>
 #include <cstdint>
 #include <ctime>
@@ -34,35 +35,6 @@ inline Sort clicked(Sort now, SortBy by) {
     return now.by == by ? Sort{by, !now.down} : Sort{by, by != SortBy::Name};
 }
 
-inline unsigned char lower(char c) { return static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c + 32 : c); }
-
-// Names as people sort them: "File 2" before "file 10". Never 0 for two that differ.
-inline int compareNames(const std::string& a, const std::string& b) {
-    auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    size_t i = 0, k = 0;
-    while (i < a.size() && k < b.size()) {
-        if (digit(a[i]) && digit(b[k])) {
-            size_t i0 = i, k0 = k;
-            while (i0 < a.size() && a[i0] == '0') ++i0;
-            while (k0 < b.size() && b[k0] == '0') ++k0;
-            size_t i1 = i0, k1 = k0;
-            while (i1 < a.size() && digit(a[i1])) ++i1;
-            while (k1 < b.size() && digit(b[k1])) ++k1;
-            if (i1 - i0 != k1 - k0) return i1 - i0 < k1 - k0 ? -1 : 1;
-            if (const int c = a.compare(i0, i1 - i0, b, k0, k1 - k0)) return c < 0 ? -1 : 1;
-            i = i1;
-            k = k1;
-            continue;
-        }
-        if (lower(a[i]) != lower(b[k])) return lower(a[i]) < lower(b[k]) ? -1 : 1;
-        ++i;
-        ++k;
-    }
-    if (i < a.size() || k < b.size()) return i < a.size() ? 1 : -1;
-    const int c = a.compare(b);
-    return c < 0 ? -1 : c > 0 ? 1 : 0;
-}
-
 // Folders first whichever way it's sorted; what's alike, by name.
 template <typename E>
 bool before(const E& a, const E& b, Sort s) {
@@ -86,16 +58,6 @@ inline bool matches(const std::string& name, const std::string& filter) {
         at = end + 1;
     }
     return true;
-}
-
-// "2026-12-16 14:05", where the computer is.
-inline std::string date(int64_t when) {
-    if (when <= 0) return {};
-    const auto t = static_cast<std::time_t>(when);
-    std::tm tm{};
-    if (!::localtime_r(&t, &tm)) return {};
-    char out[32];
-    return std::strftime(out, sizeof(out), "%Y-%m-%d %H:%M", &tm) ? out : "";
 }
 
 }  // namespace files

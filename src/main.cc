@@ -1,9 +1,9 @@
-#include "files_client.h"
 #include "files_view.h"
 #include "xkit/app_settings.h"
 #include "xkit/element.h"
 #include "xkit/widget.h"
 #include "xkit/application.h"
+#include "xkit/files_client.h"
 #include "xkit/clipboard.h"
 #include "xkit/dialog.h"
 #include "xkit/list_view.h"
@@ -598,6 +598,9 @@ private:
             if (changeable()) {
                 m.push_back({"Cut" + those, [this, rows] { hold(FilesVerb::Move, rows); }});
                 if (one) m.push_back({"Rename…", [this, i] { rename(i); }});
+                m.push_back({"Compress" + those, [this, rows] { compress(rows); }});
+                if (one && files::isArchive(entries_[i].name) && !entries_[i].folder())
+                    m.push_back({"Extract Here", [this, p = pathOf(i)] { extract(p, ""); }});
             }
             if (one) m.push_back({"Copy path", [this, i] {
                 Clipboard::setString(*XApplication::getBus(), pathOf(i));
@@ -645,6 +648,44 @@ private:
         if (entries_.empty()) { say("The Trash is empty."); return; }
         Dialog::confirm("Empty the Trash?", (entries_.size() == 1 ? "1 item is" : std::to_string(entries_.size()) + " items are") + std::string(" deleted for good. This can't be undone."),
                         "Empty Trash", [this] { run(FilesVerb::Empty, {}); });
+    }
+
+    // ── Archives ─────────────────────────────────────────────────────────────
+
+    void compress(const std::vector<size_t>& rows) {
+        if (rows.empty() || !changeable()) return;
+        auto with = pathsOf(rows);
+        const auto& first = entries_[rows[0]];
+        const size_t dot = first.name.rfind('.');
+        const std::string base = rows.size() > 1 ? "Archive" : first.folder() || dot == std::string::npos || dot == 0 ? first.name : first.name.substr(0, dot);
+        with.insert(with.begin(), (at_ == "/" ? "/" : at_ + "/") + base + ".zip");
+        run(FilesVerb::Pack, with);
+    }
+    void extract(const std::string& archive, const std::string& password) {
+        extracted_ = archive;
+        if (changeable()) run(FilesVerb::Unpack, {archive, parentOf(archive), password});
+    }
+    void askPassword(bool again) {
+        auto field = std::make_shared<TextInputWidget>();
+        field->setPasswordMode(true);
+        field->setPadding(8);
+        field->setBackgroundColor({0.16f, 0.19f, 0.26f, 1.0f});
+        field->setBorderRadius(8);
+        field->setAccessibilityLabel("Password");
+        field->setFixedSize(380, 40);
+        field->setAutofocus(true);
+        auto done = [this, field] {
+            const std::string s = field->text();
+            if (s.empty()) return;
+            dropCard();
+            extract(extracted_, s);
+        };
+        field->setOnSubmit([done](const std::string&) { XApplication::post(done); });
+        auto go = button("Extract", done);
+        go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
+        card({std::make_shared<TextWidget>(again ? "That isn't its password" : "It needs a password", 17.0f),
+              std::make_shared<TextWidget>("“" + shorter(files::shown(extracted_.substr(extracted_.rfind('/') + 1))) + "”", 14.0f), field,
+              buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
     }
 
     // ── Undo ─────────────────────────────────────────────────────────────────
@@ -714,6 +755,7 @@ private:
         c->setPadding(20);
         c->setBackgroundColor(ThemeManager::getInstance().getCurrentTheme().surface);
         c->setBorderRadius(12);
+        c->setFixedSize(460.0f * textScale(), 0);
         c->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         OverlaySpec spec;
         spec.content = c;
@@ -779,6 +821,8 @@ private:
             case FilesVerb::Restore: return "Putting back";
             case FilesVerb::Empty:   return "Emptying the Trash";
             case FilesVerb::Undo:    return "Undoing";
+            case FilesVerb::Pack:    return "Packing";
+            case FilesVerb::Unpack:  return "Extracting";
         }
         return "";
     }
@@ -813,7 +857,8 @@ private:
                 canUndo(e.folder_ != 0);
                 list_->pickNone();
                 reload({}, e.text_);
-                if (e.failed_) Dialog::alert(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done", e.text_);
+                if (verb_ == FilesVerb::Unpack && (e.error_ == ENEEDAUTH || e.error_ == EAUTH)) askPassword(e.error_ == EAUTH);
+                else if (e.failed_) Dialog::alert(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done", e.text_);
                 break;
         }
         XApplication::requestFrame();
@@ -938,6 +983,7 @@ private:
 
     uint32_t job_ = 0;
     bool starting_ = false;
+    std::string extracted_;                     // the archive, when its password is asked for
     FilesVerb verb_{FilesVerb::Copy};
     uint64_t card_ = 0;
     std::function<void()> card_esc_, lay_out_;
