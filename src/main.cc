@@ -188,8 +188,10 @@ static std::shared_ptr<Widget> makeRow(const DirEntry& entry,
     auto more_btn = std::make_shared<ButtonWidget>(std::string("⋯"), open_context_menu);  // U+22EF
     more_btn->setPadding(10);
 
-    return std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
+    auto whole = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
         open_area, more_btn});
+    whole->setCrossAxisAlignment(CrossAxisAlignment::Center);
+    return whole;
 }
 
 // ── main ──────────────────────────────────────────────────────────────────
@@ -287,6 +289,7 @@ int main() {
         snapshots_btn,
     });
     file_header->setPadding(12);
+    file_header->setCrossAxisAlignment(CrossAxisAlignment::Center);
     file_header->setBackgroundColor({0.1f, 0.12f, 0.18f, 1.0f});
 
     // Snapshot browser header (shown when in .zfs/snapshot view)
@@ -298,6 +301,7 @@ int main() {
         take_snap_btn,
     });
     snap_header->setPadding(12);
+    snap_header->setCrossAxisAlignment(CrossAxisAlignment::Center);
     snap_header->setBackgroundColor({0.08f, 0.12f, 0.16f, 1.0f});
 
     // Stack both headers; we swap visibility in rebuild.
@@ -350,9 +354,11 @@ int main() {
             }
         }
 
-        if (state->entries.empty())
-            entry_list->addChild(std::make_shared<TextWidget>(
-                in_snapshots ? "(no snapshots)" : "(empty)", 14.0f));
+        if (state->entries.empty()) {
+            auto none = std::make_shared<TextWidget>(in_snapshots ? "(no snapshots)" : "(empty)", 14.0f);
+            none->setPadding(24);
+            entry_list->addChild(none);
+        }
 
         if (!in_snapshots)
             status_label->setText(std::to_string(state->total_count) + (state->total_count == 1 ? " item" : " items"));
@@ -367,9 +373,11 @@ int main() {
     footer->setBackgroundColor({0.07f, 0.07f, 0.1f, 1.0f});
 
     auto scroll = std::make_shared<ScrollViewWidget>(entry_list);
+    scroll->setFlexGrow(1.0f);             // keeps the status line at the bottom
     auto root   = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
         header_col, scroll, footer,
     });
+    for (const auto& col : {header_col, entry_list, root}) col->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
     root->setBackgroundColor({0.08f, 0.1f, 0.14f, 1.0f});
 
     return XApplication::Run(root, "/tmp/freebsdx.sock", false, false,
