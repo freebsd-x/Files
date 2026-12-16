@@ -178,8 +178,9 @@ public:
         return root;
     }
 
-    void start(XBusClient& bus) {
+    void start(XBusClient& bus, const std::string& folder) {
         XApplication::setTitle("Files");
+        XApplication::setOnOpen([this](const std::string& path) { if (path.starts_with('/')) go(path); });
         bus.OnBroadcast([this](const XBusMessage& m) {
             if (std::strncmp(m.service_name_, "com.freebsdx.Files", sizeof(m.service_name_)) != 0 ||
                 m.opcode_ != static_cast<uint32_t>(FilesOpcode::Event)) return;
@@ -200,7 +201,7 @@ public:
         askPlaces();
         AppSettings::load("sort", [this](const std::string& v) { sort_ = files::sortOf(v); again(); });
         AppSettings::load("hidden", [this](const std::string& v) { if (v == "1") setHidden(true); });
-        go(home_);
+        go(folder.starts_with('/') ? folder : home_);
     }
 
     // Asked to close: a copy under way isn't cut off without a word.
@@ -999,9 +1000,11 @@ private:
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    std::string folder;                                 // --open <folder>: from the search, or a notification
+    for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--open") == 0) folder = argv[i + 1];
     Files app;
     const auto root = app.build();
     XApplication::setOnCloseRequest([&app] { app.closing(); });
-    return XApplication::Run(root, "/tmp/freebsdx.sock", false, false, [&app](XBusClient& bus) { app.start(bus); });
+    return XApplication::Run(root, "/tmp/freebsdx.sock", false, false, [&app, folder](XBusClient& bus) { app.start(bus, folder); });
 }
