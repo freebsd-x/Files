@@ -1,4 +1,7 @@
 #include "files_client.h"
+#include "files_view.h"
+#include "xkit/app_settings.h"
+#include "xkit/element.h"
 #include "xkit/widget.h"
 #include "xkit/application.h"
 #include "xkit/clipboard.h"
@@ -14,11 +17,13 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <string>
 #include <vector>
 #include <sys/param.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 
 using namespace fbx::xkit;
 using namespace fbx::shared;
@@ -40,8 +45,17 @@ class Files {
 public:
     static constexpr const char* kTrash = "trash:";        // (no path starts so)
 
-    // Asked before the sandbox: the home folder, and where its snapshots are.
+    // One of those at the side.
+    struct Place {
+        enum Kind { Home, Folder, Trash, Snapshots, Drive } kind;
+        std::string name, path;
+        bool operator==(const Place&) const = default;
+    };
+
+
+    // Asked before the sandbox: the home folder, where its snapshots are, the time zone.
     Files() {
+        ::tzset();
         const char* h = std::getenv("HOME");
         home_ = h && *h ? h : "/tmp";
         char real[PATH_MAX];
@@ -52,6 +66,10 @@ public:
             home_in_ = std::string(real).substr(on.size());
         }
         at_ = home_;
+        for (const char* name : kUsual) {
+            struct stat st{};
+            if (::stat((home_ + "/" + name).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) usual_.push_back(name);
+        }
     }
 
     std::shared_ptr<Widget> build() {
@@ -63,14 +81,37 @@ public:
         list_->setOnMenu([this](size_t i, float x, float y) { menu(i, x, y); });
         list_->setOnPicked([this] { showPicked(); });
         list_->setDragData([this](size_t i) -> std::optional<std::string> {
-            if (i >= entries_.size() || entries_[i].folder() || inTrash() || snapshotList()) return std::nullopt;
+            if (i >= entries_.size() || inTrash() || snapshotList()) return std::nullopt;
             std::string path = pathOf(i);
             if (path.size() >= sizeof(DnDStartRequest::data_)) {
                 say("That file is in too many folders to be dragged. Open it, or copy it.");
                 return std::nullopt;
             }
-            return path;
+            dragged_ = {path, pathsOf(meant(i)), changeable(), std::chrono::steady_clock::now()};
+            if (!entries_[i].folder()) return path;
+            XApplication::startDrag("inode/directory", path);      // (no other app takes those)
+            return std::nullopt;
         });
+        XApplication::setOnDrop("", [this](float x, float y, const std::string& data) { dropped(x, y, data); });
+
+        places_ = std::make_shared<ListViewWidget>();
+        places_->setPlain(true);
+        places_->setAccessibilityLabel("Places");
+        places_->setOnOpen([this](size_t i) {
+            if (i >= there_.size()) return;
+            XApplication::requestFocus(nullptr);           // (the keys are for the folder then)
+            goPlace(Place(there_[i]));
+        });
+        filter_ = std::make_shared<TextInputWidget>();
+        filter_->setPlaceholder("Filter");
+        filter_->setAccessibilityLabel("Filter this folder by name");
+        filter_->setFontSize(14.0f);
+        filter_->setFixedSize(200, 34);
+        filter_->setPadding(8);
+        filter_->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        filter_->setBackgroundColor({0.16f, 0.19f, 0.26f, 1.0f});
+        filter_->setBorderRadius(8);
+        filter_->setOnChanged([this](const std::string&) { again(); });
 
         up_ = button("↑  Up", [this] { up(); });
         new_folder_ = button("New Folder", [this] { newFolder(); });
@@ -78,7 +119,6 @@ public:
         take_snapshot_ = button("+ Snapshot", [this] { takeSnapshot(); });
         empty_ = button("Empty Trash", [this] { emptyTrash(); });
         header_ = row({});
-        places_row_ = std::make_shared<FlexColumn>();
         picked_row_ = row({});
         picked_row_->setBackgroundColor({0.12f, 0.17f, 0.27f, 1.0f});
         picked_row_->setVisibility(false);
@@ -94,14 +134,46 @@ public:
         none_ = label("(empty)", 14.0f, {0.6f, 0.6f, 0.6f, 1.0f});
         none_->setPadding(24);
         none_->setVisibility(false);
+        headings_ = std::make_shared<FlexRow>();
+        headings_->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        headings_->setBackgroundColor({0.1f, 0.12f, 0.18f, 1.0f});
+        undo_ = button("Undo", [this] { undo(); });
+        undo_->setVisibility(false);
+        hidden_box_ = std::make_shared<CheckboxWidget>(hidden_, [this](bool on) { setHidden(on); });
+        hidden_box_->setAccessibilityLabel("Show hidden files");
         auto scroll = std::make_shared<ScrollViewWidget>(list_);
         scroll->setFlexGrow(1.0f);                          // keeps the status line at the bottom
-        auto footer = std::make_shared<FlexRow>(Widgets{std::make_shared<Spacer>(16, 1), status_});
+        auto footer = std::make_shared<FlexRow>(Widgets{std::make_shared<Spacer>(8, 1), status_, std::make_shared<Spacer>(1, 1, true), undo_,
+                                                        hidden_box_, label("Hidden files", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}), std::make_shared<Spacer>(8, 1)});
         footer->setPadding(8);
+        footer->setGap(8);
+        footer->setCrossAxisAlignment(CrossAxisAlignment::Center);
         footer->setBackgroundColor({0.07f, 0.07f, 0.1f, 1.0f});
-        auto root = std::make_shared<FlexColumn>(Widgets{header_, places_row_, picked_row_, none_, scroll, job_row_, footer});
-        for (const auto& c : {root, places_row_}) c->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        auto folder = std::make_shared<FlexColumn>();
+        folder->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        folder->setFlexGrow(1.0f);
+        auto side = std::make_shared<ScrollViewWidget>(places_);
+        side->setBackgroundColor({0.07f, 0.09f, 0.13f, 1.0f});
+        side->setFixedSize(kSide * textScale(), 0);
+        auto middle = std::make_shared<FlexRow>(Widgets{side, folder});
+        middle->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        middle->setFlexGrow(1.0f);
+        auto root = std::make_shared<FlexColumn>();
+        root->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         root->setBackgroundColor({0.08f, 0.1f, 0.14f, 1.0f});
+        // (What's hidden would still take its room, so it's left out. The bar for what's
+        // picked is below the list: the rows stay under the pointer.)
+        lay_out_ = [this, r = std::weak_ptr(root), f = std::weak_ptr(folder), middle, scroll, footer] {
+            const auto all = r.lock(), in = f.lock();
+            if (!all || !in) return;
+            auto put = [](const std::shared_ptr<FlexColumn>& c, const Widgets& ws) {
+                c->clearChildren();
+                for (const auto& w : ws) if (w->isVisible()) c->addChild(w);
+            };
+            put(in, {headings_, none_, scroll});
+            put(all, {header_, middle, picked_row_, job_row_, footer});
+            XApplication::requestFrame();
+        };
         showHeader();
         return root;
     }
@@ -118,6 +190,7 @@ public:
         });
         XApplication::setOnShortcut([this](const InputMessage& e) { return key(e); });
         XApplication::setOnFrame([this] {                   // a drive plugged in, or gone
+            fitColumns();
             const auto now = std::chrono::steady_clock::now();
             if (now - asked_places_ < std::chrono::seconds(3)) return;
             asked_places_ = now;
@@ -125,6 +198,8 @@ public:
         });
         asked_places_ = std::chrono::steady_clock::now();
         askPlaces();
+        AppSettings::load("sort", [this](const std::string& v) { sort_ = files::sortOf(v); again(); });
+        AppSettings::load("hidden", [this](const std::string& v) { if (v == "1") setHidden(true); });
         go(home_);
     }
 
@@ -155,7 +230,41 @@ private:
         r->setCrossAxisAlignment(CrossAxisAlignment::Center);
         return r;
     }
-    void say(const std::string& s) { status_->setText(s); XApplication::requestFrame(); }
+    void visible(const std::shared_ptr<Widget>& w, bool yes) {
+        w->setVisibility(yes);
+        if (lay_out_) lay_out_();
+    }
+    void say(const std::string& s) {
+        said_ = s;
+        status_->setText(fitted(s, 12.0f, wide() - 300.0f * textScale(), false));
+        XApplication::requestFrame();
+    }
+    [[nodiscard]] static float wide() {
+        int w = 0, h = 0;
+        XApplication::windowSize(w, h);
+        return w > 0 ? static_cast<float>(w) : 1000.0f;
+    }
+    // As much as there's room for: the start of a sentence, or the end of a path.
+    static std::string fitted(std::string s, float size, float room, bool end) {
+        auto fits = [&](const std::string& t) { return fbx::xrender::FontManager::measureText(t, size * textScale()) <= room; };
+        if (fits(s)) return s;
+        if (end)                                           // whole folders, while there are some to leave out
+            for (size_t at = s.find('/', 1); at != std::string::npos; at = s.find('/', at + 1))
+                if (std::string t = "…" + s.substr(at); fits(t)) return t;
+        if (end) s = s.substr(s.rfind('/') == std::string::npos ? 0 : s.rfind('/'));
+        std::vector<size_t> letters;
+        for (size_t i = 0; i < s.size(); ++i) if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) letters.push_back(i);
+        size_t lo = 0, hi = letters.size();                // the first lo letters fit
+        while (hi - lo > 1) {
+            const size_t mid = (lo + hi) / 2;
+            (fits(s.substr(0, letters[mid]) + "…") ? lo : hi) = mid;
+        }
+        return letters.empty() ? s : s.substr(0, letters[lo]) + "…";
+    }
+    void showPath() {
+        path_->setText(fitted(files::shown(inTrash() ? "Trash" : snapshotList() ? "Snapshots" : at_), 13.0f,
+                              wide() - 270.0f - (inTrash() || changeable() ? 250.0f : 190.0f) * textScale(), true));
+    }
 
     // ── Where it is ──────────────────────────────────────────────────────────
 
@@ -172,26 +281,110 @@ private:
 
     void showHeader() {
         header_->clearChildren();
-        path_->setText(files::shown(inTrash() ? "Trash" : snapshotList() ? "Snapshots" : at_));
+        showPath();
         Widgets w{up_, path_, std::make_shared<Spacer>(1, 1, /*flexible=*/true)};
         if (inTrash()) w.push_back(empty_);
         else if (snapshotList()) w.push_back(take_snapshot_);
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
+        w.insert(w.begin() + 3, filter_);
         for (auto& c : w) header_->addChild(c);
         header_->setBackgroundColor(changeable() ? Color{0.1f, 0.12f, 0.18f, 1.0f} : Color{0.08f, 0.12f, 0.16f, 1.0f});
         showPlaces();
+        showHeadings();
     }
 
     void showPlaces() {
-        Widgets w{button("Home", [this] { go(home_); }), button("Trash", [this] { go(kTrash); }), button("Snapshots", [this] { goSnapshots(); })};
-        for (const auto& d : drives_) w.push_back(button("Drive " + files::shown(d.name), [this, path = d.path] { go(path); }));
-        auto wrap = std::make_shared<WrapRowWidget>(std::move(w));
-        wrap->setGap(8);
-        wrap->setPadding(8);
-        wrap->setBackgroundColor({0.1f, 0.12f, 0.18f, 1.0f});
-        places_row_->clearChildren();
-        places_row_->addChild(wrap);
+        std::vector<Place> now{{Place::Home, "Home", home_}};
+        for (const auto& u : usual_) now.push_back({Place::Folder, u, home_ + "/" + u});
+        now.push_back({Place::Trash, "Trash", kTrash});
+        now.push_back({Place::Snapshots, "Snapshots", snapshots_});
+        for (const auto& d : drives_) now.push_back({Place::Drive, "Drive " + files::shown(d.name), d.path});
+        if (now != there_) {
+            there_ = std::move(now);
+            static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive};
+            std::vector<ListRow> rows;
+            for (const auto& p : there_) rows.push_back({p.name, kIcons[p.kind], {}, false});
+            places_->setRows(std::move(rows));
+        }
+        // The innermost one that the folder is in.
+        size_t in = ListViewWidget::kNone, most = 0;
+        for (size_t i = 0; i < there_.size(); ++i) {
+            const std::string& p = there_[i].path;
+            if (p.size() > most && (at_ == p || at_.starts_with(p + "/"))) { in = i; most = p.size(); }
+        }
+        places_->setCurrent(in);
         XApplication::requestFrame();
+    }
+    void goPlace(const Place& p) {
+        if (p.kind == Place::Snapshots) goSnapshots();
+        else go(p.path);
+    }
+    // Which of the usual folders there are, from the home folder's list.
+    void seeUsual() {
+        usual_.clear();
+        for (const char* u : kUsual)
+            if (std::any_of(all_.begin(), all_.end(), [u](const Entry& e) { return e.folder() && e.name == u; })) usual_.push_back(u);
+    }
+
+    // The headings, over the columns they're for.
+    [[nodiscard]] files::Sort& sort() { return inTrash() ? trash_sort_ : sort_; }
+    void showHeadings() {
+        headings_->clearChildren();
+        visible(headings_, !snapshotList());
+        list_->setColumns(snapshotList() ? std::vector<ListColumn>{} : columns_);
+        XApplication::requestFrame();
+        if (snapshotList()) return;
+        const float ts = textScale();
+        auto heading = [this](const std::string& s, files::SortBy by) {
+            const bool on = sort().by == by;
+            auto t = label(s + (on ? sort().down ? " ▾" : " ▴" : ""), 12.0f, on ? Color{0.85f, 0.9f, 1.0f, 1.0f} : Color{0.6f, 0.62f, 0.68f, 1.0f});
+            auto b = std::make_shared<ButtonWidget>(t, [this, by] { sortBy(by); });
+            b->setBackgroundColor({0.0f, 0.0f, 0.0f, 0.0f});
+            b->setPadding(8);
+            b->setAccessibilityLabel("Sort by " + s + (on ? sort().down ? ", now last to first" : ", now first to last" : ""));
+            return b;
+        };
+        headings_->addChild(std::make_shared<Spacer>(40, 1));
+        headings_->addChild(heading("Name", files::SortBy::Name));
+        headings_->addChild(std::make_shared<Spacer>(1, 1, true));
+        for (size_t i = 0; i < columns_.size(); ++i) {
+            auto b = i == 0 ? heading("Size", files::SortBy::Size) : heading(inTrash() ? "Deleted" : "Modified", files::SortBy::Date);
+            auto cell = std::make_shared<FlexRow>(Widgets{b});
+            cell->setFixedSize(columns_[i].width * ts, 30.0f * ts);
+            cell->setCrossAxisAlignment(CrossAxisAlignment::Center);
+            cell->setMainAxisAlignment(columns_[i].right ? MainAxisAlignment::End : MainAxisAlignment::Start);
+            headings_->addChild(cell);
+        }
+        headings_->addChild(std::make_shared<Spacer>(44, 1));      // (over the "⋯")
+    }
+    void sortBy(files::SortBy by) {
+        sort() = files::clicked(sort(), by);
+        if (!inTrash()) AppSettings::save("sort", files::sortText(sort_));
+        showHeadings();
+        again();
+    }
+    // As many columns as there's room for, the name first.
+    void fitColumns() {
+        const float w = wide();
+        if (w == fitted_to_) return;
+        fitted_to_ = w;
+        showPath();
+        say(said_);
+        const float room = w / textScale() - kSide;
+        std::vector<ListColumn> now;
+        if (room >= 400.0f) now.push_back({90.0f, true});
+        if (room >= 560.0f) now.push_back({150.0f, false});
+        if (now == columns_) return;
+        columns_ = std::move(now);
+        showHeadings();
+    }
+
+    void setHidden(bool on) {
+        if (hidden_ == on) return;
+        hidden_ = on;
+        hidden_box_->setChecked(on);
+        AppSettings::save("hidden", on ? "1" : "0");
+        reload();
     }
 
     void askPlaces() {
@@ -218,6 +411,7 @@ private:
     void go(const std::string& path, const std::string& show = {}, const std::string& note = {}) {
         const uint32_t n = ++asked_;
         if (note.empty()) say("Loading…");
+        if (path != at_) filter_->setText("");
         auto got = [this, n, path, show, note](files::Reply r) {
             if (n != asked_) return;                        // somewhere else was asked for since
             if (r.error) {
@@ -228,16 +422,40 @@ private:
             const size_t was = list_->current();
             const std::string current = same && was < entries_.size() ? entries_[was].name : "";
             at_ = path;
-            entries_ = files::entries(r.data);
+            all_ = files::entries(r.data);
+            if (path == home_) seeUsual();
+            // (What's to be shown isn't left out.)
+            if (!show.empty() && !files::matches(show, filter_->text())) filter_->setText("");
+            arrange();
             fill(show.empty() ? current : show, !show.empty(), same);
             showHeader();
             counted_ = note.empty() ? count() : note;
             say(counted_);
         };
         if (path == kTrash) files::call(FilesOpcode::ListTrash, {}, got);
-        else files::call(FilesOpcode::List, {path}, got);
+        else files::call(FilesOpcode::List, FilesList{hidden_ ? 1u : 0u}, {path}, got);
     }
     void reload(const std::string& show = {}, const std::string& note = {}) { go(at_, show, note); }
+
+    // Of all there is, what the filter lets through, as it's sorted.
+    void arrange() {
+        entries_.clear();
+        for (const auto& e : all_) if (files::matches(e.name, filter_->text())) entries_.push_back(e);
+        std::stable_sort(entries_.begin(), entries_.end(), [s = snapshotList() ? files::Sort{} : sort()](const Entry& a, const Entry& b) { return files::before(a, b, s); });
+    }
+    // The same folder, sorted or filtered otherwise: what's picked and still in sight stays so.
+    void again() {
+        std::vector<std::string> picked = pathsOf(list_->pickedRows());
+        std::sort(picked.begin(), picked.end());
+        const std::string current = list_->current() < entries_.size() ? entries_[list_->current()].name : "";
+        arrange();
+        fill(current, false, false);
+        if (!picked.empty())
+            for (size_t i = 0; i < entries_.size(); ++i)
+                if (std::binary_search(picked.begin(), picked.end(), pathOf(i))) list_->pick(i, true);
+        counted_ = count();
+        if (!list_->pickedCount()) say(counted_);
+    }
 
     void fill(const std::string& current, bool in_sight, bool same) {
         std::vector<ListRow> rows;
@@ -246,6 +464,7 @@ private:
         for (size_t i = 0; i < entries_.size(); ++i) {
             const Entry& e = entries_[i];
             ListRow r{files::shown(e.name), e.folder() || snapshotList() ? ListRow::Icon::Folder : ListRow::Icon::File, {}, false};
+            if (!snapshotList()) r.cells = {e.kind == 0 ? files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size))) : "", files::date(e.mtime)};
             if (inTrash() && !e.origin.empty()) r.detail = "from " + files::shown(tilde(parentOf(e.origin)));
             r.dim = std::find(cut_.begin(), cut_.end(), pathOf(i)) != cut_.end();
             if (!current.empty() && e.name == current) at = i;
@@ -255,8 +474,8 @@ private:
         if (at != ListViewWidget::kNone && in_sight) list_->show(at);
         else if (at != ListViewWidget::kNone) list_->setCurrent(at);
         if (!same && !(in_sight && at != ListViewWidget::kNone)) list_->showTop();
-        none_->setText(snapshotList() ? "(no snapshots)" : inTrash() ? "(nothing in the Trash)" : "(empty)");
-        none_->setVisibility(entries_.empty());
+        none_->setText(!all_.empty() ? "(nothing has that in its name)" : snapshotList() ? "(no snapshots)" : inTrash() ? "(nothing in the Trash)" : "(empty)");
+        visible(none_, entries_.empty());
         showPicked();
     }
 
@@ -264,6 +483,7 @@ private:
         return p == home_ ? "~" : p.starts_with(home_ + "/") ? "~" + p.substr(home_.size()) : p;
     }
     [[nodiscard]] std::string count() const {
+        if (entries_.size() != all_.size()) return std::to_string(entries_.size()) + " of " + items(all_.size());
         return snapshotList() ? std::to_string(entries_.size()) + (entries_.size() == 1 ? " snapshot" : " snapshots") : items(entries_.size());
     }
 
@@ -342,7 +562,7 @@ private:
 
     void showPicked() {
         const size_t n = list_->pickedCount();
-        picked_row_->setVisibility(n > 0);
+        visible(picked_row_, n > 0);
         picked_row_->clearChildren();
         XApplication::requestFrame();
         if (!n) { if (!counted_.empty()) say(counted_); return; }
@@ -427,14 +647,49 @@ private:
                         "Empty Trash", [this] { run(FilesVerb::Empty, {}); });
     }
 
+    // ── Undo ─────────────────────────────────────────────────────────────────
+
+    void undo() {
+        if (undo_->isVisible()) run(FilesVerb::Undo, {});
+        else say("There's nothing to undo.");
+    }
+    void canUndo(bool yes) { undo_->setVisibility(yes); XApplication::requestFrame(); }
+
+    // ── Dropped on a place at the side ───────────────────────────────────────
+
+    void dropped(float x, float y, const std::string& data) {
+        const Dragged what = std::exchange(dragged_, {});
+        const size_t at = places_->rowAt(x, y);
+        if (at >= there_.size()) return;
+        // Only what was dragged here: another app's word on what to move isn't enough.
+        if (what.paths.empty() || what.data != data || std::chrono::steady_clock::now() - what.when > std::chrono::minutes(1)) {
+            say("To bring files from another window, copy them there and paste them here.");
+            return;
+        }
+        const Place to = there_[at];
+        if (to.kind == Place::Snapshots) { say("A snapshot can't be changed."); return; }
+        if (to.kind == Place::Trash) {
+            if (what.changeable) run(FilesVerb::Trash, what.paths);
+            else say("A snapshot can't be changed.");
+            return;
+        }
+        // Moved; from a snapshot, or to another drive, copied.
+        const bool copied = !what.changeable || (to.kind == Place::Drive && !what.data.starts_with(to.path + "/"));
+        if (!copied && parentOf(what.data) == to.path) { say(what.paths.size() == 1 ? "It's there already." : "They're there already."); return; }
+        std::vector<std::string> with{to.path};
+        with.insert(with.end(), what.paths.begin(), what.paths.end());
+        run(copied ? FilesVerb::Copy : FilesVerb::Move, with);
+    }
+
     void rename(size_t i) {
         if (i >= entries_.size() || !changeable()) return;
         const std::string path = pathOf(i), was = files::shown(entries_[i].name);
         askName("Rename", was, "Rename", [this, path, was](const std::string& name) {
             if (name == was) return;
             files::call(FilesOpcode::Rename, {path, name}, [this, name](files::Reply r) {
-                if (r.error) say(r.text);
-                else reload(name, "Renamed.");
+                if (r.error) { say(r.text); return; }
+                canUndo(true);
+                reload(name, "Renamed.");
             });
         });
     }
@@ -442,8 +697,9 @@ private:
         if (!changeable()) return;
         askName("New Folder", "New Folder", "Create", [this](const std::string& name) {
             files::call(FilesOpcode::NewFolder, {at_, name}, [this](files::Reply r) {
-                if (r.error) say(r.text);
-                else reload(r.text, "“" + files::shown(r.text) + "” is made.");
+                if (r.error) { say(r.text); return; }
+                canUndo(true);
+                reload(r.text, "“" + files::shown(r.text) + "” is made.");
             });
         });
     }
@@ -522,6 +778,7 @@ private:
             case FilesVerb::Trash:   return "Moving to the Trash";
             case FilesVerb::Restore: return "Putting back";
             case FilesVerb::Empty:   return "Emptying the Trash";
+            case FilesVerb::Undo:    return "Undoing";
         }
         return "";
     }
@@ -538,7 +795,7 @@ private:
         switch (e.kind_) {
             case FilesEventKind::Progress: {
                 // (What's over in a blink doesn't flash a bar.)
-                if (std::chrono::steady_clock::now() - job_since_ > std::chrono::milliseconds(300)) job_row_->setVisibility(true);
+                if (std::chrono::steady_clock::now() - job_since_ > std::chrono::milliseconds(300)) visible(job_row_, true);
                 std::string s = std::string(doing()) + " “" + files::shown(std::string(e.text_)).substr(0, 120) + "”";
                 if (e.items_ > 1) s += "  ·  " + std::to_string(e.item_) + " of " + std::to_string(e.items_);
                 if (e.total_) s += "  ·  " + files::size(e.bytes_) + " of " + files::size(e.total_);
@@ -551,11 +808,12 @@ private:
             case FilesEventKind::Done:
                 job_ = 0;
                 dropCard();
-                job_row_->setVisibility(false);
+                visible(job_row_, false);
                 if (verb_ == FilesVerb::Move) cut_.clear();
+                canUndo(e.folder_ != 0);
                 list_->pickNone();
                 reload({}, e.text_);
-                if (e.failed_) Dialog::alert("Not everything could be done", e.text_);
+                if (e.failed_) Dialog::alert(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done", e.text_);
                 break;
         }
         XApplication::requestFrame();
@@ -609,8 +867,20 @@ private:
         const bool shift = e.modifiers_ & 1u, ctrl = e.modifiers_ & 2u, alt = e.modifiers_ & 4u;
         if (e.modifiers_ & 8u) return false;
         const size_t none = ListViewWidget::kNone;
+        if (ctrl && !alt && k == 33) { filter_->focus(); filter_->selectAll(); return true; }   // F
+        const auto focused = XApplication::getFocusedElement();
+        if (focused && focused->getRenderNode() && focused->getRenderNode()->cursor() == CursorShape::Text) {
+            if (k == 1) { filter_->setText(""); again(); XApplication::requestFocus(nullptr); return true; }   // Esc
+            if (k == 108) { XApplication::requestFocus(nullptr); list_->show(list_->current() == none ? 0 : list_->current()); XApplication::requestFrame(); return true; }
+            if ((k == 28 || k == 96) && !filter_->text().empty()) { open(list_->current() == none ? 0 : list_->current()); return true; }
+            return false;                                                      // the rest is the field's
+        }
+        // Letters go to the filter.
+        if (!ctrl && !alt && static_cast<uint32_t>(e.char_value_) > 32 && static_cast<uint32_t>(e.char_value_) != 127) { filter_->focus(); return false; }
         if (ctrl) {
             switch (k) {
+                case 44: if (shift) return false; undo(); return true;         // Z
+                case 35: setHidden(!hidden_); return true;                     // H
                 case 46: hold(FilesVerb::Copy, meant(none)); return true;      // C
                 case 45: hold(FilesVerb::Move, meant(none)); return true;      // X
                 case 47: paste(); return true;                                 // V
@@ -624,12 +894,15 @@ private:
             return false;
         }
         switch (k) {
-            case 1:   if (!list_->pickedCount()) return false; list_->pickNone(); return true;
+            case 1:   if (!filter_->text().empty() && !list_->pickedCount()) { filter_->setText(""); again(); return true; }
+                      if (!list_->pickedCount()) return false; list_->pickNone(); return true;
             case 14:  up(); return true;                                       // Backspace
             case 60:  if (const auto m = meant(none); m.size() == 1) rename(m[0]); return true;   // F2
             case 63:  reload(); return true;                                   // F5
             case 111: trash(meant(none)); return true;                         // Delete
-            default:  return false;
+            // (Nothing has the keyboard: the list gets it. The filter came first, and took
+            // the arrows and Enter.)
+            default:  if (!focused) (void)XApplication::focusWidget(list_); return false;
         }
     }
 
@@ -638,8 +911,26 @@ private:
         bool operator==(const Drive&) const = default;
     };
 
+    // What's being dragged out of the list, as it was told to the desktop.
+    struct Dragged {
+        std::string data;
+        std::vector<std::string> paths;
+        bool changeable = false;
+        std::chrono::steady_clock::time_point when{};
+    };
+    static constexpr const char* kUsual[] = {"Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"};
+    static constexpr float kSide = 180.0f;
+
     std::string home_, home_in_, snapshots_, at_, counted_;
-    std::vector<Entry> entries_;
+    std::vector<Entry> all_, entries_;          // the folder; what's shown of it, in its order
+    files::Sort sort_, trash_sort_{files::SortBy::Date, true};
+    std::vector<ListColumn> columns_;
+    float fitted_to_ = 0.0f;
+    bool hidden_ = false;
+    std::string said_;
+    std::vector<std::string> usual_;
+    std::vector<Place> there_;                  // the rows at the side
+    Dragged dragged_;
     std::vector<Drive> drives_;
     std::vector<std::string> cut_;
     uint32_t asked_ = 0;
@@ -649,13 +940,14 @@ private:
     bool starting_ = false;
     FilesVerb verb_{FilesVerb::Copy};
     uint64_t card_ = 0;
-    std::function<void()> card_esc_;
+    std::function<void()> card_esc_, lay_out_;
 
     std::shared_ptr<TextWidget> path_, status_, none_, job_text_;
-    std::shared_ptr<ListViewWidget> list_;
-    std::shared_ptr<ButtonWidget> up_, new_folder_, paste_, take_snapshot_, empty_;
-    std::shared_ptr<FlexRow> header_, picked_row_, job_row_;
-    std::shared_ptr<FlexColumn> places_row_;
+    std::shared_ptr<ListViewWidget> list_, places_;
+    std::shared_ptr<TextInputWidget> filter_;
+    std::shared_ptr<CheckboxWidget> hidden_box_;
+    std::shared_ptr<ButtonWidget> up_, new_folder_, paste_, take_snapshot_, empty_, undo_;
+    std::shared_ptr<FlexRow> header_, picked_row_, job_row_, headings_;
     std::shared_ptr<ProgressBarWidget> job_bar_;
 };
 

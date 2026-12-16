@@ -5,9 +5,16 @@ Files — the FreeBSD-X file manager.
 Shows your home folder, `/tmp`, its ZFS snapshots and the drives mounted in
 `/media`.
 
+- Places at the left: Home, the usual folders, Trash, Snapshots, drives. Files can
+  be dropped on them: they move there (to another drive, they're copied).
+- Click a heading to sort by it, again for the other way round. Type to see only
+  the names that have it (Esc ends that). Ctrl+H or "Hidden files" shows the names
+  that start with a dot. The sorting and that switch are remembered.
+- Ctrl+Z or "Undo" takes back the last rename, new folder, copy, move or move to
+  the Trash. A copy goes to the Trash; what has changed since stays as it is.
 - A click opens. Right-click (or `⋯`) for Copy, Cut, Rename and Move to Trash;
   Ctrl+click, Shift+click or "Select" for several.
-- Keys: arrows, Enter, Space, Ctrl+A, Ctrl+C / X / V, F2 rename, Delete (to the
+- Keys: arrows, Enter, Space, Ctrl+A, Ctrl+C / X / V / Z, Ctrl+F filter, F2 rename, Delete (to the
   Trash), Ctrl+Shift+N new folder, Backspace up, F5 again, Esc.
 - Nothing is overwritten: what's replaced goes to the Trash, and only "Empty
   Trash" deletes.

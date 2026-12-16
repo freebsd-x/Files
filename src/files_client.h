@@ -24,6 +24,7 @@ using fbx::shared::FilesVerb;
 struct Entry {
     std::string name, path, origin;        // (the last two: in the Trash)
     uint8_t     kind = 0;                  // 0 file, 1 folder, 2 something else
+    int64_t     size = 0, mtime = 0;       // (in the Trash: when it was put there)
     [[nodiscard]] bool folder() const noexcept { return kind == 1; }
 };
 
@@ -75,6 +76,8 @@ inline std::vector<Entry> entries(const std::string& data) {
         at += sizeof(rec);
         Entry e;
         e.kind = rec.kind_;
+        e.size = rec.size_;
+        e.mtime = rec.mtime_;
         for (std::string* s : {&e.name, &e.path, &e.origin}) {
             const size_t end = data.find('\0', at);
             if (end == std::string::npos) return out;
