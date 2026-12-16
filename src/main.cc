@@ -12,6 +12,9 @@
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
+#include <climits>
+#include <sys/param.h>
+#include <sys/mount.h>
 
 using namespace fbx::xkit;
 using namespace fbx::shared;
@@ -32,14 +35,13 @@ static std::string parentOf(const std::string& path) {
     return (pos == 0) ? "/" : path.substr(0, pos);
 }
 
-static bool isSnapshotView(const std::string& path) {
-    return path.find("/.zfs/snapshot") != std::string::npos;
-}
+// Where the snapshots of the home folder's dataset are, and the home folder in each
+// ("/home/.zfs/snapshot" and "/me"). Empty: not on ZFS.
+static std::string g_snapshots, g_home, g_home_in;
 
-// The dataset's real directory, given any path (strips /.zfs/... suffix).
-static std::string datasetDirOf(const std::string& path) {
-    auto pos = path.find("/.zfs/");
-    return (pos != std::string::npos) ? path.substr(0, pos) : path;
+static bool isSnapshotList(const std::string& path) { return !g_snapshots.empty() && path == g_snapshots; }
+static bool inSnapshot(const std::string& path) {
+    return !g_snapshots.empty() && path.compare(0, g_snapshots.size() + 1, g_snapshots + "/") == 0;
 }
 
 // Fetch all pages of a directory recursively, then call on_done.
@@ -190,44 +192,21 @@ static std::shared_ptr<Widget> makeRow(const DirEntry& entry,
         open_area, more_btn});
 }
 
-// Build a snapshot row: snapshot name on the left, Restore button on the right.
-static std::shared_ptr<Widget> makeSnapshotRow(const std::string& snap_name,
-                                                const std::string& snap_path,
-                                                std::shared_ptr<TextWidget> status_label,
-                                                std::function<void()> on_restore_done)
-{
-    auto name_text = std::make_shared<TextWidget>(snap_name, 14.0f);
-    name_text->setColor({0.9f, 0.85f, 0.6f, 1.0f}); // warm amber for snapshots
-
-    auto restore_btn = std::make_shared<ButtonWidget>(
-        std::make_shared<TextWidget>("Restore", 13.0f),
-        [snap_path, status_label, on_restore_done]() {
-            auto* xbus = XApplication::getBus();
-            if (!xbus) return;
-            status_label->setText("Rolling back…");
-            zfsAction(xbus, PortalOpcode::ZfsRollback, snap_path,
-                      status_label, on_restore_done);
-        });
-    restore_btn->setPadding(6);
-
-    auto spacer = std::make_shared<Spacer>(1, 1, /*flexible=*/true);
-
-    auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<Spacer>(16, 1),
-        name_text,
-        spacer,
-        restore_btn,
-        std::make_shared<Spacer>(12, 1)
-    });
-    row->setPadding(10);
-    return row;
-}
-
 // ── main ──────────────────────────────────────────────────────────────────
 
 int main() {
     const char* home_cstr = std::getenv("HOME");
     std::string home = home_cstr ? home_cstr : "/tmp";
+
+    // (Asked before the sandbox.)
+    char real_home[PATH_MAX];
+    struct statfs fs{};
+    if (::realpath(home.c_str(), real_home) && ::statfs(real_home, &fs) == 0 && std::strcmp(fs.f_fstypename, "zfs") == 0) {
+        const std::string on = std::strcmp(fs.f_mntonname, "/") == 0 ? "" : fs.f_mntonname;
+        g_snapshots = on + "/.zfs/snapshot";
+        g_home_in = std::string(real_home).substr(on.size());
+    }
+    g_home = home;
 
     auto state = std::make_shared<NavState>();
     state->current_path = home;
@@ -242,54 +221,15 @@ int main() {
     // Use shared_ptr-to-function so rebuild can capture itself recursively
     auto rebuild = std::make_shared<std::function<void()>>();
 
-    *rebuild = [state, entry_list, path_label, status_label, rebuild]() {
-        path_label->setText(state->current_path);
-        entry_list->clearChildren();
-
-        bool in_snapshots = isSnapshotView(state->current_path);
-
-        for (const auto& e : state->entries) {
-            std::string name(e.name_);
-            bool is_dir = (e.is_dir_ != 0);
-            std::string full = state->current_path + "/" + name;
-
-            if (in_snapshots) {
-                // Snapshot view: show Restore button next to each snapshot
-                auto row = makeSnapshotRow(name, full, status_label, [rebuild]() {
-                    if (*rebuild) (*rebuild)();
-                });
-                entry_list->addChild(row);
-            } else {
-                auto btn = makeRow(e, full, [state, rebuild, is_dir, full,
-                                             status_label]() mutable {
-                    auto* xbus = XApplication::getBus();
-                    if (!xbus) return;
-                    if (is_dir) {
-                        status_label->setText("Loading…");
-                        navigate(xbus, state, full, [rebuild]() {
-                            if (*rebuild) (*rebuild)();
-                        });
-                    } else {
-                        openFile(xbus, full, status_label);
-                    }
-                });
-                entry_list->addChild(btn);
-            }
-        }
-
-        if (state->entries.empty())
-            entry_list->addChild(std::make_shared<TextWidget>(
-                in_snapshots ? "(no snapshots)" : "(empty)", 14.0f));
-
-        if (!in_snapshots)
-            status_label->setText(std::to_string(state->total_count) + (state->total_count == 1 ? " item" : " items"));
-    };
-
     // ── Navigation callbacks ──────────────────────────────────────────────
     auto go_up = [state, status_label, rebuild]() {
         auto* xbus = XApplication::getBus();
         if (!xbus) return;
-        std::string parent = parentOf(state->current_path);
+        // Out of a snapshot's home folder to the list of them, and from there home.
+        std::string parent = isSnapshotList(state->current_path) ? g_home
+                           : inSnapshot(state->current_path) && state->current_path.size() ==
+                                 state->current_path.find('/', g_snapshots.size() + 1) + g_home_in.size() ? g_snapshots
+                           : parentOf(state->current_path);
         if (parent == state->current_path) return;
         status_label->setText("Loading…");
         navigate(xbus, state, parent, [rebuild]() {
@@ -300,9 +240,11 @@ int main() {
     auto go_snapshots = [state, status_label, rebuild]() {
         auto* xbus = XApplication::getBus();
         if (!xbus) return;
-        // Navigate to the .zfs/snapshot virtual directory of the current dataset root
-        std::string dataset_dir = datasetDirOf(state->current_path);
-        std::string snap_dir = dataset_dir + "/.zfs/snapshot";
+        if (g_snapshots.empty()) {
+            status_label->setText("Your home folder isn't on ZFS, so it has no snapshots.");
+            return;
+        }
+        const std::string snap_dir = g_snapshots;
         status_label->setText("Loading snapshots…");
         navigate(xbus, state, snap_dir, [rebuild]() {
             if (*rebuild) (*rebuild)();
@@ -312,10 +254,12 @@ int main() {
     auto take_snapshot = [state, status_label, rebuild]() {
         auto* xbus = XApplication::getBus();
         if (!xbus) return;
-        std::string dataset_dir = datasetDirOf(state->current_path);
-        status_label->setText("Creating snapshot…");
-        zfsAction(xbus, PortalOpcode::ZfsSnapshot, dataset_dir, status_label,
-                  [rebuild]() { if (*rebuild) (*rebuild)(); });
+        status_label->setText("Taking a snapshot…");
+        zfsAction(xbus, PortalOpcode::ZfsSnapshot, g_home, status_label, [state, rebuild]() {
+            auto* bus = XApplication::getBus();
+            if (bus && isSnapshotList(state->current_path))      // show it in the list
+                navigate(bus, state, g_snapshots, [rebuild]() { if (*rebuild) (*rebuild)(); });
+        });
     };
 
     // ── Header widgets ────────────────────────────────────────────────────
@@ -376,7 +320,7 @@ int main() {
         entry_list->clearChildren();
         header_col->clearChildren();
 
-        bool in_snapshots = isSnapshotView(state->current_path);
+        const bool in_snapshots = isSnapshotList(state->current_path);
         header_col->addChild(in_snapshots ? snap_header : file_header);
 
         for (const auto& e : state->entries) {
@@ -385,11 +329,10 @@ int main() {
             std::string full = state->current_path + "/" + name;
 
             if (in_snapshots) {
-                auto row = makeSnapshotRow(name, full, status_label, [rebuild]() {
-                    if (*rebuild) (*rebuild)();
-                });
-                entry_list->addChild(row);
-            } else {
+                full += g_home_in;             // each opens at the home folder as it was
+                is_dir = true;
+            }
+            {
                 auto btn = makeRow(e, full, [state, rebuild, is_dir, full,
                                              status_label]() mutable {
                     auto* xbus = XApplication::getBus();
