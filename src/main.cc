@@ -47,8 +47,9 @@ public:
 
     // One of those at the side.
     struct Place {
-        enum Kind { Home, Folder, Trash, Snapshots, Drive } kind;
+        enum Kind { Home, Folder, Trash, Snapshots, Drive, Stick } kind;
         std::string name, path;
+        std::string dev{};          // a stick's: path is empty until it's opened
         bool operator==(const Place&) const = default;
     };
 
@@ -102,6 +103,7 @@ public:
             XApplication::requestFocus(nullptr);           // (the keys are for the folder then)
             goPlace(Place(there_[i]));
         });
+        places_->setOnButton([this](size_t i) { if (i < there_.size()) eject(there_[i].dev, there_[i].name); });
         filter_ = std::make_shared<TextInputWidget>();
         filter_->setPlaceholder("Filter");
         filter_->setAccessibilityLabel("Filter this folder by name");
@@ -182,6 +184,10 @@ public:
         XApplication::setTitle("Files");
         XApplication::setOnOpen([this](const std::string& path) { if (path.starts_with('/')) go(path); });
         bus.OnBroadcast([this](const XBusMessage& m) {
+            if (std::strncmp(m.service_name_, "com.freebsdx.Sticks", sizeof(m.service_name_)) == 0) {
+                if (m.opcode_ == static_cast<uint32_t>(StickOpcode::Changed)) askPlaces();
+                return;
+            }
             if (std::strncmp(m.service_name_, "com.freebsdx.Files", sizeof(m.service_name_)) != 0 ||
                 m.opcode_ != static_cast<uint32_t>(FilesOpcode::Event)) return;
             FilesEvent e{};
@@ -287,6 +293,11 @@ private:
         if (inTrash()) w.push_back(empty_);
         else if (snapshotList()) w.push_back(take_snapshot_);
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
+        if (const StickInfo* s = stickHere()) {
+            const std::string dev = s->dev_, name = s->name_;
+            w.push_back(label(files::size(s->free_) + " free", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));
+            w.push_back(button("⏏  Eject", [this, dev, name] { eject(dev, name); }));
+        }
         w.insert(w.begin() + 3, filter_);
         for (auto& c : w) header_->addChild(c);
         header_->setBackgroundColor(changeable() ? Color{0.1f, 0.12f, 0.18f, 1.0f} : Color{0.08f, 0.12f, 0.16f, 1.0f});
@@ -299,12 +310,15 @@ private:
         for (const auto& u : usual_) now.push_back({Place::Folder, u, home_ + "/" + u});
         now.push_back({Place::Trash, "Trash", kTrash});
         now.push_back({Place::Snapshots, "Snapshots", snapshots_});
-        for (const auto& d : drives_) now.push_back({Place::Drive, "Drive " + files::shown(d.name), d.path});
+        for (const auto& s : sticks_) now.push_back({Place::Stick, files::shown(s.name_), s.path_, s.dev_});
+        for (const auto& d : drives_)
+            if (std::none_of(sticks_.begin(), sticks_.end(), [&](const StickInfo& s) { return d.path == s.path_; }))
+                now.push_back({Place::Drive, "Drive " + files::shown(d.name), d.path});
         if (now != there_) {
             there_ = std::move(now);
-            static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive};
+            static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive, ListRow::Icon::Drive};
             std::vector<ListRow> rows;
-            for (const auto& p : there_) rows.push_back({p.name, kIcons[p.kind], {}, false});
+            for (const auto& p : there_) rows.push_back({p.name, kIcons[p.kind], {}, p.kind == Place::Stick && p.path.empty(), {}, p.kind == Place::Stick ? "⏏" : ""});
             places_->setRows(std::move(rows));
         }
         // The innermost one that the folder is in.
@@ -318,6 +332,7 @@ private:
     }
     void goPlace(const Place& p) {
         if (p.kind == Place::Snapshots) goSnapshots();
+        else if (p.kind == Place::Stick && p.path.empty()) openStick(p.dev);
         else go(p.path);
     }
     // Which of the usual folders there are, from the home folder's list.
@@ -388,7 +403,74 @@ private:
         reload();
     }
 
+    // ── USB sticks and cards ─────────────────────────────────────────────────
+
+    void askStick(StickOpcode op, const std::string& dev, std::function<void(const StickReply&)> then) {
+        StickName n{};
+        std::strncpy(n.dev_, dev.c_str(), sizeof(n.dev_) - 1);
+        if (auto* bus = XApplication::getBus())
+            bus->Call("com.freebsdx.Sticks", static_cast<uint32_t>(op), {reinterpret_cast<const uint8_t*>(&n), sizeof(n)}, [then](const XBusMessage& m) {
+                StickReply r{};
+                std::memcpy(&r, m.payload_, sizeof(r));
+                r.path_[sizeof(r.path_) - 1] = r.text_[sizeof(r.text_) - 1] = '\0';
+                then(r);
+            });
+    }
+    void openStick(const std::string& dev) {
+        say("Opening it…");
+        askStick(StickOpcode::Open, dev, [this](const StickReply& r) {
+            if (r.ok_) { askPlaces(); go(r.path_); }
+            else say(r.text_);
+        });
+    }
+    void eject(const std::string& dev, const std::string& name) {
+        if (dev.empty()) return;
+        say("Ejecting " + name + "…");
+        askStick(StickOpcode::Eject, dev, [this, path = at_](const StickReply& r) {
+            const StickInfo* here = stickHere();
+            if (r.ok_ && here && at_ == path) go(home_, {}, r.text_);
+            else say(r.text_);
+            ejected_ = r.ok_ ? r.text_ : "";
+            askPlaces();
+        });
+    }
+    // The stick the folder shown is on.
+    [[nodiscard]] const StickInfo* stickHere() const {
+        for (const auto& s : sticks_) if (const std::string p = s.path_; !p.empty() && (at_ == p || at_.starts_with(p + "/"))) return &s;
+        return nullptr;
+    }
+    void askSticks(uint32_t at = 0, std::vector<StickInfo> so_far = {}) {
+        auto* bus = XApplication::getBus();
+        if (!bus) return;
+        bus->Call("com.freebsdx.Sticks", static_cast<uint32_t>(StickOpcode::List), {reinterpret_cast<const uint8_t*>(&at), sizeof(at)},
+                  [this, at, so_far = std::move(so_far)](const XBusMessage& m) mutable {
+            StickPage p{};
+            std::memcpy(&p, m.payload_, sizeof(p));
+            if (at < p.count_) {
+                p.stick_.dev_[sizeof(p.stick_.dev_) - 1] = p.stick_.name_[sizeof(p.stick_.name_) - 1] = p.stick_.path_[sizeof(p.stick_.path_) - 1] = '\0';
+                so_far.push_back(p.stick_);
+                if (at + 1 < p.count_ && at < 31) { askSticks(at + 1, std::move(so_far)); return; }
+            }
+            const bool same = std::equal(so_far.begin(), so_far.end(), sticks_.begin(), sticks_.end(),
+                                         [](const StickInfo& a, const StickInfo& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; });
+            if (same) return;
+            const bool was = stickHere();
+            sticks_ = std::move(so_far);
+            if (was && !stickHere()) leaveStick();
+            else if (was) showHeader();
+            else showPlaces();
+        });
+    }
+
+    // The stick that's open was taken out. (Both lists may notice.)
+    void leaveStick() {
+        if (leaving_.empty()) leaving_ = ejected_.empty() ? "It was taken out." : ejected_;
+        ejected_.clear();
+        go(home_, {}, leaving_);
+    }
+
     void askPlaces() {
+        askSticks();
         files::call(FilesOpcode::Places, {}, [this](files::Reply r) {
             if (r.error) return;
             const auto t = files::texts(r.data);
@@ -401,10 +483,11 @@ private:
                 };
                 return in(drives_) && !in(now);
             };
-            const bool lost = gone(at_);
+            const bool lost = gone(at_), stick = stickHere();
             drives_ = std::move(now);
             showPlaces();
-            if (lost) go(home_, {}, "That drive isn't there any more.");
+            if (lost && stick) leaveStick();
+            else if (lost && leaving_.empty()) go(home_, {}, "That drive isn't there any more.");
         });
     }
 
@@ -415,6 +498,7 @@ private:
         if (path != at_) filter_->setText("");
         auto got = [this, n, path, show, note](files::Reply r) {
             if (n != asked_) return;                        // somewhere else was asked for since
+            leaving_.clear();
             if (r.error) {
                 say(r.error == EACCES ? "Files can look in your home folder, /tmp, snapshots and drives." : r.text);
                 return;
@@ -710,13 +794,14 @@ private:
         }
         const Place to = there_[at];
         if (to.kind == Place::Snapshots) { say("A snapshot can't be changed."); return; }
+        if (to.path.empty()) { say("Press " + to.name + " to open it first."); return; }
         if (to.kind == Place::Trash) {
             if (what.changeable) run(FilesVerb::Trash, what.paths);
             else say("A snapshot can't be changed.");
             return;
         }
         // Moved; from a snapshot, or to another drive, copied.
-        const bool copied = !what.changeable || (to.kind == Place::Drive && !what.data.starts_with(to.path + "/"));
+        const bool copied = !what.changeable || ((to.kind == Place::Drive || to.kind == Place::Stick) && !what.data.starts_with(to.path + "/"));
         if (!copied && parentOf(what.data) == to.path) { say(what.paths.size() == 1 ? "It's there already." : "They're there already."); return; }
         std::vector<std::string> with{to.path};
         with.insert(with.end(), what.paths.begin(), what.paths.end());
@@ -965,7 +1050,7 @@ private:
         std::chrono::steady_clock::time_point when{};
     };
     static constexpr const char* kUsual[] = {"Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"};
-    static constexpr float kSide = 180.0f;
+    static constexpr float kSide = 210.0f;
 
     std::string home_, home_in_, snapshots_, at_, counted_;
     std::vector<Entry> all_, entries_;          // the folder; what's shown of it, in its order
@@ -978,6 +1063,9 @@ private:
     std::vector<Place> there_;                  // the rows at the side
     Dragged dragged_;
     std::vector<Drive> drives_;
+    std::vector<StickInfo> sticks_;             // USB sticks and cards, opened or not
+    std::string ejected_;                       // what was said about the one just ejected
+    std::string leaving_;           // what's said on the way out of a stick
     std::vector<std::string> cut_;
     uint32_t asked_ = 0;
     std::chrono::steady_clock::time_point asked_places_{}, job_since_{};
