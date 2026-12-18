@@ -1,4 +1,6 @@
+#include "desktop.h"
 #include "files_view.h"
+#include "open_with.h"
 #include "xkit/app_settings.h"
 #include "xkit/element.h"
 #include "xkit/widget.h"
@@ -24,6 +26,7 @@
 #include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include "shared/icons.h"
 
 using namespace fbx::xkit;
 using namespace fbx::shared;
@@ -89,6 +92,10 @@ public:
                 return std::nullopt;
             }
             dragged_ = {path, pathsOf(meant(i)), changeable(), std::chrono::steady_clock::now()};
+            // The one held first: told to the service, for the desktop if it's let go there (#39).
+            std::erase(dragged_.paths, path);
+            dragged_.paths.insert(dragged_.paths.begin(), path);
+            files::call(FilesOpcode::Drag, FilesDrag{changeable() ? 1u : 0u}, dragged_.paths, nullptr);
             if (!entries_[i].folder()) return path;
             XApplication::startDrag("inode/directory", path);      // (no other app takes those)
             return std::nullopt;
@@ -115,7 +122,7 @@ public:
         filter_->setBorderRadius(8);
         filter_->setOnChanged([this](const std::string&) { again(); });
 
-        up_ = button("↑  Up", [this] { up(); });
+        up_ = button(ICON_ARROW_UP "  Up", [this] { up(); });
         new_folder_ = button("New Folder", [this] { newFolder(); });
         paste_ = button("Paste", [this] { paste(); });
         take_snapshot_ = button("+ Snapshot", [this] { takeSnapshot(); });
@@ -296,7 +303,7 @@ private:
         if (const StickInfo* s = stickHere()) {
             const std::string dev = s->dev_, name = s->name_;
             w.push_back(label(files::size(s->free_) + " free", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));
-            w.push_back(button("⏏  Eject", [this, dev, name] { eject(dev, name); }));
+            w.push_back(button(ICON_EJECT "  Eject", [this, dev, name] { eject(dev, name); }));
         }
         w.insert(w.begin() + 3, filter_);
         for (auto& c : w) header_->addChild(c);
@@ -318,7 +325,7 @@ private:
             there_ = std::move(now);
             static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive, ListRow::Icon::Drive};
             std::vector<ListRow> rows;
-            for (const auto& p : there_) rows.push_back({p.name, kIcons[p.kind], {}, p.kind == Place::Stick && p.path.empty(), {}, p.kind == Place::Stick ? "⏏" : ""});
+            for (const auto& p : there_) rows.push_back({p.name, kIcons[p.kind], {}, p.kind == Place::Stick && p.path.empty(), {}, p.kind == Place::Stick ? ICON_EJECT : ""});
             places_->setRows(std::move(rows));
         }
         // The innermost one that the folder is in.
@@ -353,7 +360,7 @@ private:
         const float ts = textScale();
         auto heading = [this](const std::string& s, files::SortBy by) {
             const bool on = sort().by == by;
-            auto t = label(s + (on ? sort().down ? " ▾" : " ▴" : ""), 12.0f, on ? Color{0.85f, 0.9f, 1.0f, 1.0f} : Color{0.6f, 0.62f, 0.68f, 1.0f});
+            auto t = label(s + (on ? sort().down ? " " ICON_SMALL_DOWN : " " ICON_SMALL_UP : ""), 12.0f, on ? Color{0.85f, 0.9f, 1.0f, 1.0f} : Color{0.6f, 0.62f, 0.68f, 1.0f});
             auto b = std::make_shared<ButtonWidget>(t, [this, by] { sortBy(by); });
             b->setBackgroundColor({0.0f, 0.0f, 0.0f, 0.0f});
             b->setPadding(8);
@@ -674,6 +681,10 @@ private:
         const std::string those = one ? "" : " " + std::to_string(rows.size()) + " Items";
         std::vector<MenuItem> m;
         if (one && !inTrash()) m.push_back({"Open", [this, i] { open(i); }});
+        if (one && !inTrash() && !snapshotList() && !entries_[i].folder() && entries_[i].kind != 2)
+            m.push_back({"Open with…", [this, i] {
+                openwith::show(pathOf(i), entries_[i].name, std::nullopt, [this](const std::string& s) { say(s); });
+            }});
         if (!list_->picked(i)) m.push_back({"Select", [this, i] { list_->pick(i, true); }});
         if (inTrash()) {
             m.push_back({"Put Back" + those, [this, rows] { putBack(rows); }});
@@ -786,7 +797,20 @@ private:
     void dropped(float x, float y, const std::string& data) {
         const Dragged what = std::exchange(dragged_, {});
         const size_t at = places_->rowAt(x, y);
-        if (at >= there_.size()) return;
+        if (at >= there_.size()) {
+            // From the desktop's icons (#39), into the folder that's open: the service says
+            // what it was. (Out of this window's own list and back: nothing to do.)
+            if ((!what.paths.empty() && what.data == data) || !changeable() || inTrash()) return;
+            files::call(FilesOpcode::Dragged, {data}, [this](files::Reply r) {
+                const auto paths = files::texts(r.data);
+                if (r.error || paths.empty()) { say("To bring files from another window, copy them there and paste them here."); return; }
+                if (std::all_of(paths.begin(), paths.end(), [this](const std::string& p) { return parentOf(p) == at_; })) return;
+                std::vector<std::string> with{at_};
+                with.insert(with.end(), paths.begin(), paths.end());
+                run(r.job ? FilesVerb::Move : FilesVerb::Copy, with);
+            });
+            return;
+        }
         // Only what was dragged here: another app's word on what to move isn't enough.
         if (what.paths.empty() || what.data != data || std::chrono::steady_clock::now() - what.when > std::chrono::minutes(1)) {
             say("To bring files from another window, copy them there and paste them here.");
@@ -1091,6 +1115,7 @@ private:
 int main(int argc, char** argv) {
     std::string folder;                                 // --open <folder>: from the search, or a notification
     for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--open") == 0) folder = argv[i + 1];
+    if (folder == "desktop:") return runDesktop();      // the desktop's icons (the shell starts it)
     Files app;
     const auto root = app.build();
     XApplication::setOnCloseRequest([&app] { app.closing(); });
