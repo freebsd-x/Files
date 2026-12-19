@@ -302,7 +302,7 @@ private:
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
         if (const StickInfo* s = stickHere()) {
             const std::string dev = s->dev_, name = s->name_;
-            w.push_back(label(files::size(s->free_) + " free", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));
+            if (s->free_) w.push_back(label(files::size(s->free_) + " free", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));   // (a phone's isn't known here)
             w.push_back(button(ICON_EJECT "  Eject", [this, dev, name] { eject(dev, name); }));
         }
         w.insert(w.begin() + 3, filter_);
@@ -426,7 +426,7 @@ private:
     void openStick(const std::string& dev) {
         say("Opening it…");
         askStick(StickOpcode::Open, dev, [this](const StickReply& r) {
-            if (r.ok_) { askPlaces(); go(r.path_); }
+            if (r.ok_) { ejected_.clear(); askPlaces(); go(r.path_); }   // (what was said of one ejected before isn't this one's)
             else say(r.text_);
         });
     }
@@ -464,7 +464,7 @@ private:
             const bool was = stickHere();
             sticks_ = std::move(so_far);
             if (was && !stickHere()) leaveStick();
-            else if (was) showHeader();
+            else if (was || stickHere()) showHeader();           // (started in one: its Eject, once it's known)
             else showPlaces();
         });
     }
@@ -614,8 +614,21 @@ private:
         if (entries_[i].folder() || snapshotList()) { go(pathOf(i)); return; }
         if (entries_[i].kind == 2) { say("That isn't a file or a folder that can be opened."); return; }
 
-        // Which app is for it: by the end of its name.
         const std::string path = pathOf(i), name = entries_[i].name;
+        // On a phone or camera: a copy here is opened (and changes to it stay here).
+        if (deviceHere()) {
+            say("Getting " + name + " from " + deviceHere()->name_ + "…");
+            files::call(FilesOpcode::Fetch, {path}, [this, name](files::Reply r) {
+                const auto got = files::texts(r.data);
+                if (r.error || got.empty()) { say(r.text.empty() ? "It couldn't be got from there." : r.text); return; }
+                openWith(got.front(), name);
+            });
+            return;
+        }
+        openWith(path, name);
+    }
+    void openWith(const std::string& path, const std::string& name) {
+        // Which app is for it: by the end of its name.
         MimeQueryRequest q{};
         const std::string end = name.size() < sizeof(q.path_) ? name : name.substr(name.size() - (sizeof(q.path_) - 1));
         std::memcpy(q.path_, end.data(), end.size());
@@ -735,7 +748,26 @@ private:
 
     void trash(const std::vector<size_t>& rows) {
         if (inTrash()) { say("“Empty Trash” deletes what's here for good."); return; }
-        if (!rows.empty() && changeable()) run(FilesVerb::Trash, pathsOf(rows));
+        if (rows.empty() || !changeable()) return;
+        if (const StickInfo* d = deviceHere()) { deleteFromDevice(pathsOf(rows), d->name_); return; }
+        run(FilesVerb::Trash, pathsOf(rows));
+    }
+    // A phone or camera has no Trash: said, before.
+    void deleteFromDevice(const std::vector<std::string>& paths, const std::string& device) {
+        const std::string what = paths.size() == 1 ? "“" + files::shown(paths.front().substr(paths.front().rfind('/') + 1)) + "” is"
+                                                   : std::to_string(paths.size()) + " items are";
+        Dialog::confirm("Delete from " + device + "?", what + " deleted for good: " + device + " has no Trash. This can't be undone.",
+                        "Delete", [this, paths] { run(FilesVerb::Trash, paths); });
+    }
+    // The phone or camera this folder is on, if it's on one.
+    [[nodiscard]] const StickInfo* deviceHere() const { return deviceOf(at_); }
+    [[nodiscard]] const StickInfo* deviceOf(const std::string& path) const {
+        for (const auto& s : sticks_) {
+            const std::string p = s.path_;
+            const bool device = s.kind_ == static_cast<uint32_t>(StickKind::Phone) || s.kind_ == static_cast<uint32_t>(StickKind::Camera);
+            if (device && !p.empty() && (path == p || path.starts_with(p + "/"))) return &s;
+        }
+        return nullptr;
     }
     void putBack(const std::vector<size_t>& rows) {
         if (!rows.empty() && inTrash()) run(FilesVerb::Restore, pathsOf(rows));
@@ -820,7 +852,8 @@ private:
         if (to.kind == Place::Snapshots) { say("A snapshot can't be changed."); return; }
         if (to.path.empty()) { say("Press " + to.name + " to open it first."); return; }
         if (to.kind == Place::Trash) {
-            if (what.changeable) run(FilesVerb::Trash, what.paths);
+            if (what.changeable && deviceOf(what.paths.front())) deleteFromDevice(what.paths, deviceOf(what.paths.front())->name_);
+            else if (what.changeable) run(FilesVerb::Trash, what.paths);
             else say("A snapshot can't be changed.");
             return;
         }
@@ -927,7 +960,7 @@ private:
         switch (verb_) {
             case FilesVerb::Copy:    return "Copying";
             case FilesVerb::Move:    return "Moving";
-            case FilesVerb::Trash:   return "Moving to the Trash";
+            case FilesVerb::Trash:   return deviceHere() ? "Deleting" : "Moving to the Trash";
             case FilesVerb::Restore: return "Putting back";
             case FilesVerb::Empty:   return "Emptying the Trash";
             case FilesVerb::Undo:    return "Undoing";
