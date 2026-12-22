@@ -371,7 +371,7 @@ private:
         }
         t->setStackAnchor(StackAnchor::TopLeft);
         t->setMargin(box.y + 2.0f, 0, 0, box.x + 3.0f);
-        t->setAccessibilityLabel(files::shown(e.name) + ", " + kindWords(kind) + (on ? ", selected" : ""));
+        t->setAccessibilityLabel(fbx::xkit::trf(on ? "{0}, {1}, selected" : "{0}, {1}", {files::shown(e.name), fbx::xkit::tr(kindWords(kind))}));
         return t;
     }
 
@@ -556,7 +556,7 @@ private:
             const Entry& e = entries_[p[0]];
             XApplication::announce(files::shown(e.name) + ", " + kindWords(desk::kindOf(e.name, e.folder())));
         } else {
-            XApplication::announce(std::to_string(p.size()) + " items selected");
+            XApplication::announce(fbx::xkit::trf("{0} items selected", {std::to_string(p.size())}));
         }
     }
 
@@ -580,7 +580,7 @@ private:
             cut_ = verb == FilesVerb::Move ? paths : std::vector<std::string>{};
             place();
             const std::string what = n == 1 ? "“" + files::shown(lastOf(paths[0])) + "”" : std::to_string(n) + " items";
-            Toast::show(what + (verb == FilesVerb::Move ? " will move where you paste." : " copied."));
+            Toast::show(fbx::xkit::trf(verb == FilesVerb::Move ? "{0} will move where you paste." : "{0} copied.", {what}));
         });
     }
     void paste() {
@@ -601,7 +601,7 @@ private:
 
     // New folder, New text document: where the menu was asked for, then named.
     void make(bool folder, desk::Cell at) {
-        const std::string name = folder ? "New folder" : "New Text Document.txt";
+        const std::string name = folder ? fbx::xkit::tr("New folder") : fbx::xkit::tr("New Text Document") + ".txt";
         files::call(folder ? FilesOpcode::NewFolder : FilesOpcode::NewFile, {dir_, name}, [this, at](files::Reply r) {
             if (r.error) { Toast::show(r.text); return; }
             const bool taken = std::any_of(kept_.begin(), kept_.end(), [&](const auto& k) { return k.second == at; }) ||
@@ -635,15 +635,15 @@ private:
     }
     void question(const FilesEvent& e) {
         auto rest = std::make_shared<CheckboxWidget>(false);
-        rest->setAccessibilityLabel("Do the same for the others");
+        rest->setAccessibilityLabel(fbx::xkit::tr("Do the same for the others"));
         auto answer = [this, rest, job = e.job_](uint32_t choice) {
             files::call(FilesOpcode::Answer, FilesAnswer{job, choice, rest->checked() ? 1u : 0u}, {}, nullptr);
             dropCard();
         };
-        Widgets in{std::make_shared<TextWidget>("That name is taken", 17.0f),
-                   std::make_shared<TextWidget>("“" + files::shown(e.text_) + "” is on the desktop already.", 14.0f)};
+        Widgets in{std::make_shared<TextWidget>(fbx::xkit::tr("That name is taken"), 17.0f),
+                   std::make_shared<TextWidget>(fbx::xkit::trf("“{0}” is on the desktop already.", {files::shown(e.text_)}), 14.0f)};
         if (e.items_ > 1) {
-            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>("Do the same for the others", 13.0f)});
+            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(fbx::xkit::tr("Do the same for the others"), 13.0f)});
             same->setGap(8);
             same->setCrossAxisAlignment(CrossAxisAlignment::Center);
             in.push_back(same);
@@ -659,7 +659,7 @@ private:
         auto field = std::make_shared<TextInputWidget>(was);
         field->setFixedSize(260, 36);
         field->setAutofocus(true);
-        field->setAccessibilityLabel("New name for " + was);
+        field->setAccessibilityLabel(fbx::xkit::trf("New name for {0}", {was}));
         auto done = [this, field, path, was, cell = cells_[i]] {
             const std::string s = field->text();
             if (s.empty() || s == "." || s == ".." || s.find('/') != std::string::npos) {
@@ -680,7 +680,7 @@ private:
         };
         field->setOnSubmit([done](const std::string&) { XApplication::post(done); });
         const desk::Box b = grid_.boxOf(cells_[i]);
-        card({std::make_shared<TextWidget>("Rename", 15.0f), field}, overlay::Rect{b.x, b.y, b.w, b.h}, [] {});
+        card({std::make_shared<TextWidget>(fbx::xkit::tr("Rename"), 15.0f), field}, overlay::Rect{b.x, b.y, b.w, b.h}, [] {});
         XApplication::post([field] { XApplication::post([field] { field->selectAll(); }); });
     }
 
@@ -689,7 +689,7 @@ private:
         const Entry& e = entries_[i];
         const desk::Kind kind = desk::kindOf(e.name, e.folder());
         auto line = [](const std::string& what, const std::string& is) {
-            auto a = std::make_shared<TextWidget>(what, 13.0f);
+            auto a = std::make_shared<TextWidget>(fbx::xkit::tr(what), 13.0f);
             a->setColor({0.65f, 0.68f, 0.75f, 1.0f});
             auto w = std::make_shared<FlexColumn>(Widgets{a});
             w->setFixedSize(90, 0);
@@ -699,6 +699,7 @@ private:
         };
         std::string type = kindWords(kind);
         type[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(type[0])));
+        type = fbx::xkit::tr(type);
         if (const std::string end = desk::ending(e.name); !end.empty() && !e.folder()) type += " (." + end + ")";
         Widgets in{std::make_shared<TextWidget>(files::shown(e.name), 17.0f), line("Type", type), line("Location", "~/Desktop")};
         if (!e.folder()) in.push_back(line("Size", files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size)))));
@@ -713,7 +714,8 @@ private:
     void iconMenu(size_t i, float x, float y) {
         const auto rows = picked();
         const bool one = rows.size() == 1;
-        const std::string those = one ? "" : " " + std::to_string(rows.size()) + " items";
+        const std::string count = std::to_string(rows.size());
+        const auto many = [&](const char* one_word, const char* more) { return one ? fbx::xkit::tr(one_word) : fbx::xkit::trf(more, {count}); };
         std::vector<MenuItem> m;
         if (one) {
             m.push_back({"Open", [this, i] { open(i); }});
@@ -724,8 +726,8 @@ private:
                 }});
             m.push_back(MenuItem::sep());
         }
-        m.push_back({"Cut" + those, [this] { hold(FilesVerb::Move); }});
-        m.push_back({"Copy" + those, [this] { hold(FilesVerb::Copy); }});
+        m.push_back({many("Cut", "Cut {0} Items"), [this] { hold(FilesVerb::Move); }});
+        m.push_back({many("Copy", "Copy {0} Items"), [this] { hold(FilesVerb::Copy); }});
         if (one && entries_[i].folder()) m.push_back({"Paste into folder", [this, i] {
             files::call(FilesOpcode::Held, {}, [this, to = pathOf(i)](files::Reply r) {
                 auto held = files::texts(r.data);
@@ -735,7 +737,7 @@ private:
             });
         }});
         if (one) m.push_back({"Rename", [this, i] { rename(i); }});
-        m.push_back({"Move" + those + " to Trash", [this] { trash(); }});
+        m.push_back({many("Move to Trash", "Move {0} Items to Trash"), [this] { trash(); }});
         if (one) {
             m.push_back(MenuItem::sep());
             m.push_back({"Properties", [this, i] { properties(i); }});
@@ -745,7 +747,7 @@ private:
 
     void deskMenu(float x, float y) {
         const desk::Cell at = grid_.cellAt(x, y);
-        auto tick = [](bool on, const std::string& s) { return (on ? ICON_CHECK "  " : "     ") + s; };
+        auto tick = [](bool on, const std::string& s) { return (on ? ICON_CHECK "  " : "     ") + fbx::xkit::tr(s); };
         std::vector<MenuItem> m;
         m.push_back({tick(grid_.size == desk::Size::Large, "Large icons"), [this] { resize(desk::Size::Large); }});
         m.push_back({tick(grid_.size == desk::Size::Medium, "Medium icons"), [this] { resize(desk::Size::Medium); }});
@@ -853,7 +855,7 @@ private:
     // ── Cards ───────────────────────────────────────────────────────────────
 
     static std::shared_ptr<ButtonWidget> button(const std::string& s, std::function<void()> f) {
-        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(s, 14.0f), std::move(f));
+        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr(s), 14.0f), std::move(f));
         b->setPadding(8);
         return b;
     }

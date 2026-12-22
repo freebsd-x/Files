@@ -69,7 +69,7 @@ inline void open(const std::string& path, const std::string& name, std::function
     ask(name, [path, say = std::move(say)](std::vector<App> apps, std::string) {
         if (apps.empty()) { say("No app can open this file type. Try “Open with…”."); return; }
         launch(apps.front().id, path);
-        say("Opening with " + apps.front().name + "…");
+        say(fbx::xkit::trf("Opening with {0}…", {fbx::xkit::tr(apps.front().name)}));
     });
 }
 
@@ -97,12 +97,12 @@ inline void show(const std::string& path, const std::string& name, std::optional
             std::vector<std::shared_ptr<ButtonWidget>> rows;
         };
         auto st = std::make_shared<State>();
-        auto title = std::make_shared<TextWidget>("Open “" + files::shown(name) + "” with", 17.0f);
+        auto title = std::make_shared<TextWidget>(fbx::xkit::trf("Open “{0}” with", {files::shown(name)}), 17.0f);
         auto list = std::make_shared<FlexColumn>();
         list->setGap(4);
         list->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         std::vector<std::string> words(apps.size());
-        for (size_t i = 0; i < apps.size(); ++i) words[i] = apps[i].name + (apps[i].usual ? "  (what opens it now)" : "");
+        for (size_t i = 0; i < apps.size(); ++i) words[i] = fbx::xkit::tr(apps[i].name) + (apps[i].usual ? "  " + fbx::xkit::tr("(what opens it now)") : "");
         // The picked one: lit, and ticked (not by its colour alone).
         auto paint = [st, theme, words] {
             for (size_t i = 0; i < st->rows.size(); ++i) {
@@ -111,7 +111,7 @@ inline void show(const std::string& path, const std::string& name, std::optional
                 c.a = on ? 0.35f : 0.0f;
                 st->rows[i]->setBackgroundColor(c);
                 st->rows[i]->setText((on ? ICON_CHECK "  " : "     ") + words[i]);
-                st->rows[i]->setAccessibilityLabel(words[i] + (on ? ", picked" : ""));
+                st->rows[i]->setAccessibilityLabel(on ? fbx::xkit::trf("{0}, picked", {words[i]}) : words[i]);
             }
             XApplication::requestFrame();
         };
@@ -121,7 +121,7 @@ inline void show(const std::string& path, const std::string& name, std::optional
             if (st->always) setUsual(type, a.id);
             if (st->id) OverlayManager::instance().dismiss(std::exchange(st->id, 0));
             launch(a.id, path);
-            say("Opening with " + a.name + "…");
+            say(fbx::xkit::trf("Opening with {0}…", {fbx::xkit::tr(a.name)}));
         };
         for (size_t i = 0; i < apps.size(); ++i) {
             auto text = std::make_shared<TextWidget>(words[i], 14.0f);
@@ -138,15 +138,15 @@ inline void show(const std::string& path, const std::string& name, std::optional
         paint();
         const std::string ending = name.rfind('.') != std::string::npos && name.rfind('.') > 0 ? name.substr(name.rfind('.')) : "";
         auto always = std::make_shared<CheckboxWidget>(false, [st](bool on) { st->always = on; });
-        const std::string always_words = ending.empty() ? "Always use this app for this kind of file" : "Always use this app to open " + ending + " files";
+        const std::string always_words = ending.empty() ? fbx::xkit::tr("Always use this app for this kind of file") : fbx::xkit::trf("Always use this app to open {0} files", {ending});
         always->setAccessibilityLabel(always_words);
         auto always_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{always, std::make_shared<TextWidget>(always_words, 13.0f)});
         always_row->setGap(8);
         always_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        auto open_b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>("Open", 14.0f), [go] { XApplication::post(go); });
+        auto open_b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr("Open"), 14.0f), [go] { XApplication::post(go); });
         open_b->setPadding(8);
         open_b->setColor(theme.accent);
-        auto cancel = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>("Cancel", 14.0f), [st] {
+        auto cancel = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr("Cancel"), 14.0f), [st] {
             if (st->id) OverlayManager::instance().dismiss(std::exchange(st->id, 0));
             XApplication::requestFrame();
         });
@@ -161,7 +161,7 @@ inline void show(const std::string& path, const std::string& name, std::optional
         card->setBorderRadius(12);
         card->setFixedSize(420.0f, 0);
         card->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-        card->setAccessibilityLabel("Open with");
+        card->setAccessibilityLabel(fbx::xkit::tr("Open with"));
         OverlaySpec spec;
         spec.content = card;
         if (at) { spec.anchor = *at; spec.preferred = overlay::Side::Right; }
@@ -169,7 +169,7 @@ inline void show(const std::string& path, const std::string& name, std::optional
         spec.modal = false;                   // (a click beside it, or Esc, puts it away)
         spec.on_dismiss = [st] { st->id = 0; };
         st->id = OverlayManager::instance().show(std::move(spec));
-        XApplication::announce("Open with. " + std::to_string(apps.size()) + (apps.size() == 1 ? " app" : " apps") + ". " + apps.front().name + " is picked.");
+        XApplication::announce(fbx::xkit::trf(apps.size() == 1 ? "Open with. {0} app. {1} is picked." : "Open with. {0} apps. {1} is picked.", {std::to_string(apps.size()), fbx::xkit::tr(apps.front().name)}));
         XApplication::requestFrame();
     });
 }

@@ -1,6 +1,7 @@
 #include "desktop.h"
 #include "files_view.h"
 #include "open_with.h"
+#include "xkit/translator.h"
 #include "xkit/app_settings.h"
 #include "xkit/element.h"
 #include "xkit/widget.h"
@@ -41,7 +42,7 @@ std::string parentOf(const std::string& path) {
     return at == 0 || at == std::string::npos ? "/" : path.substr(0, at);
 }
 std::string lastOf(const std::string& path) { return path.substr(path.rfind('/') + 1); }
-std::string items(size_t n) { return std::to_string(n) + (n == 1 ? " item" : " items"); }
+std::string items(size_t n) { return trf(n == 1 ? "{0} item" : "{0} items", {std::to_string(n)}); }
 
 // The window: one folder, the list of snapshots, or the Trash.
 class Files {
@@ -78,7 +79,7 @@ public:
 
     std::shared_ptr<Widget> build() {
         path_ = label("", 13.0f, {0.5f, 0.8f, 1.0f, 1.0f});
-        status_ = label("Loading…", 12.0f, {0.55f, 0.55f, 0.55f, 1.0f});
+        status_ = label(tr("Loading…"), 12.0f, {0.55f, 0.55f, 0.55f, 1.0f});
 
         list_ = std::make_shared<ListViewWidget>();
         list_->setOnOpen([this](size_t i) { open(i); });
@@ -104,7 +105,7 @@ public:
 
         places_ = std::make_shared<ListViewWidget>();
         places_->setPlain(true);
-        places_->setAccessibilityLabel("Places");
+        places_->setAccessibilityLabel(tr("Places"));
         places_->setOnOpen([this](size_t i) {
             if (i >= there_.size()) return;
             XApplication::requestFocus(nullptr);           // (the keys are for the folder then)
@@ -112,8 +113,8 @@ public:
         });
         places_->setOnButton([this](size_t i) { if (i < there_.size()) eject(there_[i].dev, there_[i].name); });
         filter_ = std::make_shared<TextInputWidget>();
-        filter_->setPlaceholder("Filter");
-        filter_->setAccessibilityLabel("Filter this folder by name");
+        filter_->setPlaceholder(tr("Filter"));
+        filter_->setAccessibilityLabel(tr("Filter this folder by name"));
         filter_->setFontSize(14.0f);
         filter_->setFixedSize(200, 34);
         filter_->setPadding(8);
@@ -122,7 +123,7 @@ public:
         filter_->setBorderRadius(8);
         filter_->setOnChanged([this](const std::string&) { again(); });
 
-        up_ = button(ICON_ARROW_UP "  Up", [this] { up(); });
+        up_ = button(ICON_ARROW_UP "  " + tr("Up"), [this] { up(); });
         new_folder_ = button("New Folder", [this] { newFolder(); });
         paste_ = button("Paste", [this] { paste(); });
         take_snapshot_ = button("+ Snapshot", [this] { takeSnapshot(); });
@@ -140,7 +141,7 @@ public:
         job_row_->setBackgroundColor({0.12f, 0.17f, 0.27f, 1.0f});
         job_row_->setVisibility(false);
 
-        none_ = label("(empty)", 14.0f, {0.6f, 0.6f, 0.6f, 1.0f});
+        none_ = label(tr("(empty)"), 14.0f, {0.6f, 0.6f, 0.6f, 1.0f});
         none_->setPadding(24);
         none_->setVisibility(false);
         headings_ = std::make_shared<FlexRow>();
@@ -149,11 +150,11 @@ public:
         undo_ = button("Undo", [this] { undo(); });
         undo_->setVisibility(false);
         hidden_box_ = std::make_shared<CheckboxWidget>(hidden_, [this](bool on) { setHidden(on); });
-        hidden_box_->setAccessibilityLabel("Show hidden files");
+        hidden_box_->setAccessibilityLabel(tr("Show hidden files"));
         auto scroll = std::make_shared<ScrollViewWidget>(list_);
         scroll->setFlexGrow(1.0f);                          // keeps the status line at the bottom
         auto footer = std::make_shared<FlexRow>(Widgets{std::make_shared<Spacer>(8, 1), status_, std::make_shared<Spacer>(1, 1, true), undo_,
-                                                        hidden_box_, label("Hidden files", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}), std::make_shared<Spacer>(8, 1)});
+                                                        hidden_box_, label(tr("Hidden files"), 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}), std::make_shared<Spacer>(8, 1)});
         footer->setPadding(8);
         footer->setGap(8);
         footer->setCrossAxisAlignment(CrossAxisAlignment::Center);
@@ -188,7 +189,7 @@ public:
     }
 
     void start(XBusClient& bus, const std::string& folder) {
-        XApplication::setTitle("Files");
+        XApplication::setTitle(tr("Files"));
         XApplication::setOnOpen([this](const std::string& path) { if (path.starts_with('/')) go(path); });
         bus.OnBroadcast([this](const XBusMessage& m) {
             if (std::strncmp(m.service_name_, "com.freebsdx.Sticks", sizeof(m.service_name_)) == 0) {
@@ -220,7 +221,7 @@ public:
     // Asked to close: a copy under way isn't cut off without a word.
     void closing() {
         if (!job_) { XApplication::closeWindow(); return; }
-        Dialog::confirm("Stop and close?", "What's being done isn't finished. What's done already stays done.", "Stop and Close",
+        Dialog::confirm(tr("Stop and close?"), tr("What's being done isn't finished. What's done already stays done."), tr("Stop and Close"),
                         [] { XApplication::closeWindow(); });
     }
 
@@ -233,7 +234,7 @@ private:
         return t;
     }
     static std::shared_ptr<ButtonWidget> button(const std::string& s, std::function<void()> f) {
-        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(s, 14.0f), std::move(f));
+        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(tr(s), 14.0f), std::move(f));   // (its words: the desktop's language)
         b->setPadding(8);
         return b;
     }
@@ -249,8 +250,8 @@ private:
         if (lay_out_) lay_out_();
     }
     void say(const std::string& s) {
-        said_ = s;
-        status_->setText(fitted(s, 12.0f, wide() - 300.0f * textScale(), false));
+        said_ = tr(s);   // (in the desktop's language: words joined with a name come translated)
+        status_->setText(fitted(said_, 12.0f, wide() - 300.0f * textScale(), false));
         XApplication::requestFrame();
     }
     [[nodiscard]] static float wide() {
@@ -302,8 +303,8 @@ private:
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
         if (const StickInfo* s = stickHere()) {
             const std::string dev = s->dev_, name = s->name_;
-            if (s->free_) w.push_back(label(files::size(s->free_) + " free", 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));   // (a phone's isn't known here)
-            w.push_back(button(ICON_EJECT "  Eject", [this, dev, name] { eject(dev, name); }));
+            if (s->free_) w.push_back(label(trf("{0} free", {files::size(s->free_)}), 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));   // (a phone's isn't known here)
+            w.push_back(button(ICON_EJECT "  " + tr("Eject"), [this, dev, name] { eject(dev, name); }));
         }
         w.insert(w.begin() + 3, filter_);
         for (auto& c : w) header_->addChild(c);
@@ -320,12 +321,12 @@ private:
         for (const auto& s : sticks_) now.push_back({Place::Stick, files::shown(s.name_), s.path_, s.dev_});
         for (const auto& d : drives_)
             if (std::none_of(sticks_.begin(), sticks_.end(), [&](const StickInfo& s) { return d.path == s.path_; }))
-                now.push_back({Place::Drive, "Drive " + files::shown(d.name), d.path});
+                now.push_back({Place::Drive, trf("Drive {0}", {files::shown(d.name)}), d.path});
         if (now != there_) {
             there_ = std::move(now);
             static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive, ListRow::Icon::Drive};
             std::vector<ListRow> rows;
-            for (const auto& p : there_) rows.push_back({p.name, kIcons[p.kind], {}, p.kind == Place::Stick && p.path.empty(), {}, p.kind == Place::Stick ? ICON_EJECT : ""});
+            for (const auto& p : there_) rows.push_back({p.kind == Place::Stick ? p.name : tr(p.name), kIcons[p.kind], {}, p.kind == Place::Stick && p.path.empty(), {}, p.kind == Place::Stick ? ICON_EJECT : ""});
             places_->setRows(std::move(rows));
         }
         // The innermost one that the folder is in.
@@ -360,11 +361,11 @@ private:
         const float ts = textScale();
         auto heading = [this](const std::string& s, files::SortBy by) {
             const bool on = sort().by == by;
-            auto t = label(s + (on ? sort().down ? " " ICON_SMALL_DOWN : " " ICON_SMALL_UP : ""), 12.0f, on ? Color{0.85f, 0.9f, 1.0f, 1.0f} : Color{0.6f, 0.62f, 0.68f, 1.0f});
+            auto t = label(tr(s) + (on ? sort().down ? " " ICON_SMALL_DOWN : " " ICON_SMALL_UP : ""), 12.0f, on ? Color{0.85f, 0.9f, 1.0f, 1.0f} : Color{0.6f, 0.62f, 0.68f, 1.0f});
             auto b = std::make_shared<ButtonWidget>(t, [this, by] { sortBy(by); });
             b->setBackgroundColor({0.0f, 0.0f, 0.0f, 0.0f});
             b->setPadding(8);
-            b->setAccessibilityLabel("Sort by " + s + (on ? sort().down ? ", now last to first" : ", now first to last" : ""));
+            b->setAccessibilityLabel(trf(!on ? "Sort by {0}" : sort().down ? "Sort by {0}, now last to first" : "Sort by {0}, now first to last", {s}));
             return b;
         };
         headings_->addChild(std::make_shared<Spacer>(40, 1));
@@ -432,7 +433,7 @@ private:
     }
     void eject(const std::string& dev, const std::string& name) {
         if (dev.empty()) return;
-        say("Ejecting " + name + "…");
+        say(trf("Ejecting {0}…", {name}));
         askStick(StickOpcode::Eject, dev, [this, path = at_](const StickReply& r) {
             const StickInfo* here = stickHere();
             if (r.ok_ && here && at_ == path) go(home_, {}, r.text_);
@@ -471,7 +472,7 @@ private:
 
     // The stick that's open was taken out. (Both lists may notice.)
     void leaveStick() {
-        if (leaving_.empty()) leaving_ = ejected_.empty() ? "It was taken out." : ejected_;
+        if (leaving_.empty()) leaving_ = ejected_.empty() ? tr("It was taken out.") : ejected_;
         ejected_.clear();
         go(home_, {}, leaving_);
     }
@@ -557,7 +558,7 @@ private:
             const Entry& e = entries_[i];
             ListRow r{files::shown(e.name), e.folder() || snapshotList() ? ListRow::Icon::Folder : ListRow::Icon::File, {}, false};
             if (!snapshotList()) r.cells = {e.kind == 0 ? files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size))) : "", files::date(e.mtime)};
-            if (inTrash() && !e.origin.empty()) r.detail = "from " + files::shown(tilde(parentOf(e.origin)));
+            if (inTrash() && !e.origin.empty()) r.detail = trf("from {0}", {files::shown(tilde(parentOf(e.origin)))});
             r.dim = std::find(cut_.begin(), cut_.end(), pathOf(i)) != cut_.end();
             if (!current.empty() && e.name == current) at = i;
             rows.push_back(std::move(r));
@@ -566,7 +567,7 @@ private:
         if (at != ListViewWidget::kNone && in_sight) list_->show(at);
         else if (at != ListViewWidget::kNone) list_->setCurrent(at);
         if (!same && !(in_sight && at != ListViewWidget::kNone)) list_->showTop();
-        none_->setText(!all_.empty() ? "(nothing has that in its name)" : snapshotList() ? "(no snapshots)" : inTrash() ? "(nothing in the Trash)" : "(empty)");
+        none_->setText(tr(!all_.empty() ? "(nothing has that in its name)" : snapshotList() ? "(no snapshots)" : inTrash() ? "(nothing in the Trash)" : "(empty)"));
         visible(none_, entries_.empty());
         showPicked();
     }
@@ -575,8 +576,8 @@ private:
         return p == home_ ? "~" : p.starts_with(home_ + "/") ? "~" + p.substr(home_.size()) : p;
     }
     [[nodiscard]] std::string count() const {
-        if (entries_.size() != all_.size()) return std::to_string(entries_.size()) + " of " + items(all_.size());
-        return snapshotList() ? std::to_string(entries_.size()) + (entries_.size() == 1 ? " snapshot" : " snapshots") : items(entries_.size());
+        if (entries_.size() != all_.size()) return trf("{0} of {1}", {std::to_string(entries_.size()), items(all_.size())});
+        return snapshotList() ? trf(entries_.size() == 1 ? "{0} snapshot" : "{0} snapshots", {std::to_string(entries_.size())}) : items(entries_.size());
     }
 
     void up() {
@@ -617,7 +618,7 @@ private:
         const std::string path = pathOf(i), name = entries_[i].name;
         // On a phone or camera: a copy here is opened (and changes to it stay here).
         if (deviceHere()) {
-            say("Getting " + name + " from " + deviceHere()->name_ + "…");
+            say(trf("Getting {0} from {1}…", {name, std::string(deviceHere()->name_)}));
             files::call(FilesOpcode::Fetch, {path}, [this, name](files::Reply r) {
                 const auto got = files::texts(r.data);
                 if (r.error || got.empty()) { say(r.text.empty() ? "It couldn't be got from there." : r.text); return; }
@@ -646,7 +647,7 @@ private:
             else beside = files::memory({path});
             XApplication::getBus()->Call("com.freebsdx.Shell", static_cast<uint32_t>(ShellOpcode::LaunchWithFile),
                                          {reinterpret_cast<const uint8_t*>(&launch), sizeof(launch)}, nullptr, std::move(beside));
-            say(std::string("Opening with ") + list.handler_.app_name_ + "…");
+            say(trf("Opening with {0}…", {tr(list.handler_.app_name_)}));
         });
     }
 
@@ -671,7 +672,7 @@ private:
         picked_row_->clearChildren();
         XApplication::requestFrame();
         if (!n) { if (!counted_.empty()) say(counted_); return; }
-        Widgets w{label(std::to_string(n) + " selected", 14.0f, {0.85f, 0.9f, 1.0f, 1.0f}), std::make_shared<Spacer>(1, 1, true)};
+        Widgets w{label(trf("{0} selected", {std::to_string(n)}), 14.0f, {0.85f, 0.9f, 1.0f, 1.0f}), std::make_shared<Spacer>(1, 1, true)};
         const size_t none = ListViewWidget::kNone;
         if (inTrash()) {
             w.push_back(button("Put Back", [this] { putBack(meant(none)); }));
@@ -691,23 +692,24 @@ private:
         if (i >= entries_.size()) return;
         const auto rows = meant(i);
         const bool one = rows.size() == 1;
-        const std::string those = one ? "" : " " + std::to_string(rows.size()) + " Items";
+        const std::string count = std::to_string(rows.size());
+        const auto many = [&](const char* one_word, const char* more) { return one ? tr(one_word) : trf(more, {count}); };
         std::vector<MenuItem> m;
-        if (one && !inTrash()) m.push_back({"Open", [this, i] { open(i); }});
+        if (one && !inTrash()) m.push_back({tr("Open"), [this, i] { open(i); }});
         if (one && !inTrash() && !snapshotList() && !entries_[i].folder() && entries_[i].kind != 2)
-            m.push_back({"Open with…", [this, i] {
+            m.push_back({tr("Open with…"), [this, i] {
                 openwith::show(pathOf(i), entries_[i].name, std::nullopt, [this](const std::string& s) { say(s); });
             }});
-        if (!list_->picked(i)) m.push_back({"Select", [this, i] { list_->pick(i, true); }});
+        if (!list_->picked(i)) m.push_back({tr("Select"), [this, i] { list_->pick(i, true); }});
         if (inTrash()) {
-            m.push_back({"Put Back" + those, [this, rows] { putBack(rows); }});
+            m.push_back({many("Put Back", "Put Back {0} Items"), [this, rows] { putBack(rows); }});
         } else if (!snapshotList()) {
             m.push_back(MenuItem::sep());
-            m.push_back({"Copy" + those, [this, rows] { hold(FilesVerb::Copy, rows); }});
+            m.push_back({many("Copy", "Copy {0} Items"), [this, rows] { hold(FilesVerb::Copy, rows); }});
             if (changeable()) {
-                m.push_back({"Cut" + those, [this, rows] { hold(FilesVerb::Move, rows); }});
-                if (one) m.push_back({"Rename…", [this, i] { rename(i); }});
-                m.push_back({"Compress" + those, [this, rows] { compress(rows); }});
+                m.push_back({many("Cut", "Cut {0} Items"), [this, rows] { hold(FilesVerb::Move, rows); }});
+                if (one) m.push_back({tr("Rename…"), [this, i] { rename(i); }});
+                m.push_back({many("Compress", "Compress {0} Items"), [this, rows] { compress(rows); }});
                 if (one && files::isArchive(entries_[i].name) && !entries_[i].folder())
                     m.push_back({"Extract Here", [this, p = pathOf(i)] { extract(p, ""); }});
             }
@@ -717,7 +719,7 @@ private:
             }});
             if (changeable()) {
                 m.push_back(MenuItem::sep());
-                m.push_back({"Move" + those + " to Trash", [this, rows] { trash(rows); }});
+                m.push_back({many("Move to Trash", "Move {0} Items to Trash"), [this, rows] { trash(rows); }});
             }
         }
         Menu::showAt(x, y, std::move(m));
@@ -732,7 +734,7 @@ private:
             cut_ = verb == FilesVerb::Move ? paths : std::vector<std::string>{};
             for (size_t i = 0; i < entries_.size(); ++i) list_->setDim(i, std::find(cut_.begin(), cut_.end(), pathOf(i)) != cut_.end());
             list_->pickNone();
-            say(what + (verb == FilesVerb::Move ? " will move where you paste." : " copied. Paste to put a copy somewhere."));
+            say(trf(verb == FilesVerb::Move ? "{0} will move where you paste." : "{0} copied. Paste to put a copy somewhere.", {what}));
         });
     }
 
@@ -756,7 +758,7 @@ private:
     void deleteFromDevice(const std::vector<std::string>& paths, const std::string& device) {
         const std::string what = paths.size() == 1 ? "“" + files::shown(paths.front().substr(paths.front().rfind('/') + 1)) + "” is"
                                                    : std::to_string(paths.size()) + " items are";
-        Dialog::confirm("Delete from " + device + "?", what + " deleted for good: " + device + " has no Trash. This can't be undone.",
+        Dialog::confirm(trf("Delete from {0}?", {device}), trf("{0} deleted for good: {1} has no Trash. This can't be undone.", {what, device}),
                         "Delete", [this, paths] { run(FilesVerb::Trash, paths); });
     }
     // The phone or camera this folder is on, if it's on one.
@@ -774,8 +776,8 @@ private:
     }
     void emptyTrash() {
         if (entries_.empty()) { say("The Trash is empty."); return; }
-        Dialog::confirm("Empty the Trash?", (entries_.size() == 1 ? "1 item is" : std::to_string(entries_.size()) + " items are") + std::string(" deleted for good. This can't be undone."),
-                        "Empty Trash", [this] { run(FilesVerb::Empty, {}); });
+        Dialog::confirm(tr("Empty the Trash?"), trf(entries_.size() == 1 ? "1 item is deleted for good. This can't be undone." : "{0} items are deleted for good. This can't be undone.", {std::to_string(entries_.size())}),
+                        tr("Empty Trash"), [this] { run(FilesVerb::Empty, {}); });
     }
 
     // ── Archives ─────────────────────────────────────────────────────────────
@@ -799,7 +801,7 @@ private:
         field->setPadding(8);
         field->setBackgroundColor({0.16f, 0.19f, 0.26f, 1.0f});
         field->setBorderRadius(8);
-        field->setAccessibilityLabel("Password");
+        field->setAccessibilityLabel(tr("Password"));
         field->setFixedSize(380, 40);
         field->setAutofocus(true);
         auto done = [this, field] {
@@ -811,7 +813,7 @@ private:
         field->setOnSubmit([done](const std::string&) { XApplication::post(done); });
         auto go = button("Extract", done);
         go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
-        card({std::make_shared<TextWidget>(again ? "That isn't its password" : "It needs a password", 17.0f),
+        card({std::make_shared<TextWidget>(tr(again ? "That isn't its password" : "It needs a password"), 17.0f),
               std::make_shared<TextWidget>("“" + shorter(files::shown(extracted_.substr(extracted_.rfind('/') + 1))) + "”", 14.0f), field,
               buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
     }
@@ -850,7 +852,7 @@ private:
         }
         const Place to = there_[at];
         if (to.kind == Place::Snapshots) { say("A snapshot can't be changed."); return; }
-        if (to.path.empty()) { say("Press " + to.name + " to open it first."); return; }
+        if (to.path.empty()) { say(trf("Press {0} to open it first.", {to.name})); return; }
         if (to.kind == Place::Trash) {
             if (what.changeable && deviceOf(what.paths.front())) deleteFromDevice(what.paths, deviceOf(what.paths.front())->name_);
             else if (what.changeable) run(FilesVerb::Trash, what.paths);
@@ -879,11 +881,11 @@ private:
     }
     void newFolder() {
         if (!changeable()) return;
-        askName("New Folder", "New Folder", "Create", [this](const std::string& name) {
+        askName(tr("New Folder"), tr("New Folder"), "Create", [this](const std::string& name) {
             files::call(FilesOpcode::NewFolder, {at_, name}, [this](files::Reply r) {
                 if (r.error) { say(r.text); return; }
                 canUndo(true);
-                reload(r.text, "“" + files::shown(r.text) + "” is made.");
+                reload(r.text, trf("“{0}” is made.", {files::shown(r.text)}));
             });
         });
     }
@@ -936,7 +938,7 @@ private:
         field->setOnSubmit([done](const std::string&) { XApplication::post(done); });   // (not while the field's still at it)
         auto go = button(ok, done);
         go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
-        card({std::make_shared<TextWidget>(title, 17.0f), field, buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
+        card({std::make_shared<TextWidget>(tr(title), 17.0f), field, buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
         // Typing replaces the name (once the field's there).
         XApplication::post([field] { XApplication::post([field] { field->selectAll(); }); });
     }
@@ -952,7 +954,7 @@ private:
             if (r.error) { say(r.text); return; }
             job_ = r.job;
             job_since_ = std::chrono::steady_clock::now();
-            job_text_->setText(std::string(doing()) + "…");
+            job_text_->setText(tr(doing()) + "…");
             job_bar_->setValue(0.0f);
         });
     }
@@ -973,7 +975,7 @@ private:
     void cancelJob() {
         if (!job_) return;
         files::call(FilesOpcode::Cancel, FilesAnswer{job_, 0, 0}, {}, nullptr);
-        job_text_->setText("Stopping…");
+        job_text_->setText(tr("Stopping…"));
         dropCard();
     }
 
@@ -983,9 +985,9 @@ private:
             case FilesEventKind::Progress: {
                 // (What's over in a blink doesn't flash a bar.)
                 if (std::chrono::steady_clock::now() - job_since_ > std::chrono::milliseconds(300)) visible(job_row_, true);
-                std::string s = std::string(doing()) + " “" + files::shown(std::string(e.text_)).substr(0, 120) + "”";
-                if (e.items_ > 1) s += "  ·  " + std::to_string(e.item_) + " of " + std::to_string(e.items_);
-                if (e.total_) s += "  ·  " + files::size(e.bytes_) + " of " + files::size(e.total_);
+                std::string s = tr(doing()) + " “" + files::shown(std::string(e.text_)).substr(0, 120) + "”";
+                if (e.items_ > 1) s += "  ·  " + trf("{0} of {1}", {std::to_string(e.item_), std::to_string(e.items_)});
+                if (e.total_) s += "  ·  " + trf("{0} of {1}", {files::size(e.bytes_), files::size(e.total_)});
                 job_text_->setText(s);
                 job_bar_->setValue(e.total_ ? static_cast<float>(static_cast<double>(e.bytes_) / static_cast<double>(e.total_))
                                             : e.items_ ? static_cast<float>(e.item_) / static_cast<float>(e.items_) : 0.0f);
@@ -1001,7 +1003,7 @@ private:
                 list_->pickNone();
                 reload({}, e.text_);
                 if (verb_ == FilesVerb::Unpack && (e.error_ == ENEEDAUTH || e.error_ == EAUTH)) askPassword(e.error_ == EAUTH);
-                else if (e.failed_) Dialog::alert(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done", e.text_);
+                else if (e.failed_) Dialog::alert(tr(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done"), tr(e.text_));
                 break;
         }
         XApplication::requestFrame();
@@ -1009,19 +1011,19 @@ private:
 
     void question(const FilesEvent& e) {
         auto rest = std::make_shared<CheckboxWidget>(false);
-        rest->setAccessibilityLabel("Do the same for the others");
+        rest->setAccessibilityLabel(tr("Do the same for the others"));
         auto answer = [this, rest, job = e.job_](uint32_t choice) {
             files::call(FilesOpcode::Answer, FilesAnswer{job, choice, rest->checked() ? 1u : 0u}, {}, nullptr);
             dropCard();
         };
         auto keep = button("Keep Both", [answer] { answer(2); });
         keep->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
-        Widgets in{std::make_shared<TextWidget>("That name is taken", 17.0f),
-                   std::make_shared<TextWidget>("“" + shorter(files::shown(e.text_)) + "” is there already.", 14.0f),
-                   std::make_shared<TextWidget>(e.folder_ ? "Replacing it moves the folder that's there to the Trash, with all that's in it."
-                                                          : "Replacing it moves the one that's there to the Trash.", 13.0f)};
+        Widgets in{std::make_shared<TextWidget>(tr("That name is taken"), 17.0f),
+                   std::make_shared<TextWidget>(trf("“{0}” is there already.", {shorter(files::shown(e.text_))}), 14.0f),
+                   std::make_shared<TextWidget>(tr(e.folder_ ? "Replacing it moves the folder that's there to the Trash, with all that's in it."
+                                                             : "Replacing it moves the one that's there to the Trash."), 13.0f)};
         if (e.items_ > 1) {
-            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>("Do the same for the others", 13.0f)});
+            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(tr("Do the same for the others"), 13.0f)});
             same->setGap(8);
             same->setCrossAxisAlignment(CrossAxisAlignment::Center);
             in.push_back(same);
