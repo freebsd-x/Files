@@ -365,7 +365,7 @@ private:
             auto b = std::make_shared<ButtonWidget>(t, [this, by] { sortBy(by); });
             b->setBackgroundColor({0.0f, 0.0f, 0.0f, 0.0f});
             b->setPadding(8);
-            b->setAccessibilityLabel(trf(!on ? "Sort by {0}" : sort().down ? "Sort by {0}, now last to first" : "Sort by {0}, now first to last", {s}));
+            b->setAccessibilityLabel(trf(!on ? "Sort by {0}" : sort().down ? "Sort by {0}, now last to first" : "Sort by {0}, now first to last", {tr(s)}));
             return b;
         };
         headings_->addChild(std::make_shared<Spacer>(40, 1));
