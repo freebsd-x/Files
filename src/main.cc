@@ -694,32 +694,44 @@ private:
         const bool one = rows.size() == 1;
         const std::string count = std::to_string(rows.size());
         const auto many = [&](const char* one_word, const char* more) { return one ? tr(one_word) : trf(more, {count}); };
+        // For the files it was opened on: the list may change while it's open (a copy ends),
+        // and then these rows are others'.
+        auto its = [this, paths = pathsOf(rows)](std::function<void(const std::vector<size_t>&)> f) {
+            return [this, paths, f = std::move(f)] {
+                std::vector<size_t> now;
+                for (const auto& p : paths)
+                    for (size_t k = 0; k < entries_.size(); ++k) if (pathOf(k) == p) { now.push_back(k); break; }
+                if (now.size() == paths.size()) f(now);
+                else say(paths.size() == 1 ? "That isn't there any more." : "Some of those aren't there any more.");
+            };
+        };
+        using Rows = std::vector<size_t>;
         std::vector<MenuItem> m;
-        if (one && !inTrash()) m.push_back({tr("Open"), [this, i] { open(i); }});
+        if (one && !inTrash()) m.push_back({tr("Open"), its([this](const Rows& r) { open(r[0]); })});
         if (one && !inTrash() && !snapshotList() && !entries_[i].folder() && entries_[i].kind != 2)
-            m.push_back({tr("Open with…"), [this, i] {
-                openwith::show(pathOf(i), entries_[i].name, std::nullopt, [this](const std::string& s) { say(s); });
-            }});
-        if (!list_->picked(i)) m.push_back({tr("Select"), [this, i] { list_->pick(i, true); }});
+            m.push_back({tr("Open with…"), its([this](const Rows& r) {
+                openwith::show(pathOf(r[0]), entries_[r[0]].name, std::nullopt, [this](const std::string& s) { say(s); });
+            })});
+        if (!list_->picked(i)) m.push_back({tr("Select"), its([this](const Rows& r) { list_->pick(r[0], true); })});
         if (inTrash()) {
-            m.push_back({many("Put Back", "Put Back {0} Items"), [this, rows] { putBack(rows); }});
+            m.push_back({many("Put Back", "Put Back {0} Items"), its([this](const Rows& r) { putBack(r); })});
         } else if (!snapshotList()) {
             m.push_back(MenuItem::sep());
-            m.push_back({many("Copy", "Copy {0} Items"), [this, rows] { hold(FilesVerb::Copy, rows); }});
+            m.push_back({many("Copy", "Copy {0} Items"), its([this](const Rows& r) { hold(FilesVerb::Copy, r); })});
             if (changeable()) {
-                m.push_back({many("Cut", "Cut {0} Items"), [this, rows] { hold(FilesVerb::Move, rows); }});
-                if (one) m.push_back({tr("Rename…"), [this, i] { rename(i); }});
-                m.push_back({many("Compress", "Compress {0} Items"), [this, rows] { compress(rows); }});
+                m.push_back({many("Cut", "Cut {0} Items"), its([this](const Rows& r) { hold(FilesVerb::Move, r); })});
+                if (one) m.push_back({tr("Rename…"), its([this](const Rows& r) { rename(r[0]); })});
+                m.push_back({many("Compress", "Compress {0} Items"), its([this](const Rows& r) { compress(r); })});
                 if (one && files::isArchive(entries_[i].name) && !entries_[i].folder())
                     m.push_back({"Extract Here", [this, p = pathOf(i)] { extract(p, ""); }});
             }
-            if (one) m.push_back({"Copy path", [this, i] {
-                Clipboard::setString(*XApplication::getBus(), pathOf(i));
+            if (one) m.push_back({"Copy path", [p = pathOf(i)] {
+                Clipboard::setString(*XApplication::getBus(), p);
                 Toast::show("Copied path");
             }});
             if (changeable()) {
                 m.push_back(MenuItem::sep());
-                m.push_back({many("Move to Trash", "Move {0} Items to Trash"), [this, rows] { trash(rows); }});
+                m.push_back({many("Move to Trash", "Move {0} Items to Trash"), its([this](const Rows& r) { trash(r); })});
             }
         }
         Menu::showAt(x, y, std::move(m));

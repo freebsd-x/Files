@@ -219,7 +219,7 @@ private:
             entries_ = std::move(got);
             std::stable_sort(entries_.begin(), entries_.end(), [this](const Entry& a, const Entry& b) { return desk::before(a, b, sort_); });
             picked_.assign(entries_.size(), false);
-            current_ = kNone;
+            current_ = pressed_ = last_click_ = kNone;    // (a press on one that was there isn't one on these)
             for (size_t i = 0; i < entries_.size(); ++i) {
                 if (std::find(picked.begin(), picked.end(), entries_[i].name) != picked.end()) picked_[i] = true;
                 if (entries_[i].name == current) current_ = i;
@@ -716,31 +716,39 @@ private:
         const bool one = rows.size() == 1;
         const std::string count = std::to_string(rows.size());
         const auto many = [&](const char* one_word, const char* more) { return one ? fbx::xkit::tr(one_word) : fbx::xkit::trf(more, {count}); };
+        // For the file it was opened on: what's here may change while it's open, and then
+        // `i` is another one's, or no one's.
+        auto its = [this, name = entries_[i].name](std::function<void(size_t)> f) {
+            return [this, name, f = std::move(f)] {
+                for (size_t k = 0; k < entries_.size(); ++k) if (entries_[k].name == name) { f(k); return; }
+                Toast::show("That isn't there any more.");
+            };
+        };
         std::vector<MenuItem> m;
         if (one) {
-            m.push_back({"Open", [this, i] { open(i); }});
+            m.push_back({"Open", its([this](size_t i) { open(i); })});
             if (!entries_[i].folder())
-                m.push_back({"Open with…", [this, i] {
+                m.push_back({"Open with…", its([this](size_t i) {
                     const desk::Box b = grid_.boxOf(cells_[i]);
                     openwith::show(pathOf(i), entries_[i].name, overlay::Rect{b.x, b.y, b.w, b.h}, [](const std::string& s) { Toast::show(s); });
-                }});
+                })});
             m.push_back(MenuItem::sep());
         }
         m.push_back({many("Cut", "Cut {0} Items"), [this] { hold(FilesVerb::Move); }});
         m.push_back({many("Copy", "Copy {0} Items"), [this] { hold(FilesVerb::Copy); }});
-        if (one && entries_[i].folder()) m.push_back({"Paste into folder", [this, i] {
+        if (one && entries_[i].folder()) m.push_back({"Paste into folder", its([this](size_t i) {
             files::call(FilesOpcode::Held, {}, [this, to = pathOf(i)](files::Reply r) {
                 auto held = files::texts(r.data);
                 if (r.error || held.empty() || !r.job) { Toast::show("Nothing has been copied or cut."); return; }
                 held.insert(held.begin(), to);
                 run(static_cast<FilesVerb>(r.job), held);
             });
-        }});
-        if (one) m.push_back({"Rename", [this, i] { rename(i); }});
+        })});
+        if (one) m.push_back({"Rename", its([this](size_t i) { rename(i); })});
         m.push_back({many("Move to Trash", "Move {0} Items to Trash"), [this] { trash(); }});
         if (one) {
             m.push_back(MenuItem::sep());
-            m.push_back({"Properties", [this, i] { properties(i); }});
+            m.push_back({"Properties", its([this](size_t i) { properties(i); })});
         }
         Menu::showAt(x, y, std::move(m));
     }
