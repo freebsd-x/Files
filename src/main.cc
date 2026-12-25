@@ -78,8 +78,8 @@ public:
     }
 
     std::shared_ptr<Widget> build() {
-        path_ = label("", 13.0f, {0.5f, 0.8f, 1.0f, 1.0f});
-        status_ = label(tr("Loading…"), 12.0f, {0.55f, 0.55f, 0.55f, 1.0f});
+        path_ = label("", textSize(TextRole::Body), ThemeRole::AccentText);
+        status_ = label(tr("Loading…"), textSize(TextRole::Body), ThemeRole::TextSecondary);
 
         list_ = std::make_shared<ListViewWidget>();
         list_->setOnOpen([this](size_t i) { open(i); });
@@ -115,12 +115,12 @@ public:
         filter_ = std::make_shared<TextInputWidget>();
         filter_->setPlaceholder(tr("Filter"));
         filter_->setAccessibilityLabel(tr("Filter this folder by name"));
-        filter_->setFontSize(14.0f);
+        filter_->setFontSize(textSize(TextRole::Body));
         filter_->setFixedSize(200, 34);
         filter_->setPadding(8);
         filter_->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        filter_->setBackgroundColor({0.16f, 0.19f, 0.26f, 1.0f});
-        filter_->setBorderRadius(8);
+        filter_->setBackgroundColor(ThemeRole::Background);   // a field, set into the bar
+        filter_->setBorderRadius(radius::control);
         filter_->setOnChanged([this](const std::string&) { again(); });
 
         up_ = button(ICON_ARROW_UP "  " + tr("Up"), [this] { up(); });
@@ -130,23 +130,23 @@ public:
         empty_ = button("Empty Trash", [this] { emptyTrash(); });
         header_ = row({});
         picked_row_ = row({});
-        picked_row_->setBackgroundColor({0.12f, 0.17f, 0.27f, 1.0f});
+        picked_row_->setBackgroundColor(ThemeRole::AccentSubtle);
         picked_row_->setVisibility(false);
 
-        job_text_ = label("", 13.0f, {0.85f, 0.85f, 0.85f, 1.0f});
+        job_text_ = label("", textSize(TextRole::Body), ThemeRole::Text);
         job_bar_ = std::make_shared<ProgressBarWidget>(0.0f);
         job_bar_->setFixedSize(220, 6);
         auto cancel = button("Cancel", [this] { cancelJob(); });
         job_row_ = row({job_text_, std::make_shared<Spacer>(1, 1, true), job_bar_, cancel});
-        job_row_->setBackgroundColor({0.12f, 0.17f, 0.27f, 1.0f});
+        job_row_->setBackgroundColor(ThemeRole::AccentSubtle);
         job_row_->setVisibility(false);
 
-        none_ = label(tr("(empty)"), 14.0f, {0.6f, 0.6f, 0.6f, 1.0f});
+        none_ = label(tr("(empty)"), textSize(TextRole::Subtitle), ThemeRole::TextSecondary);
         none_->setPadding(24);
         none_->setVisibility(false);
         headings_ = std::make_shared<FlexRow>();
         headings_->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        headings_->setBackgroundColor({0.1f, 0.12f, 0.18f, 1.0f});
+        headings_->setBackgroundColor(ThemeRole::Surface);
         undo_ = button("Undo", [this] { undo(); });
         undo_->setVisibility(false);
         hidden_box_ = std::make_shared<CheckboxWidget>(hidden_, [this](bool on) { setHidden(on); });
@@ -154,23 +154,23 @@ public:
         auto scroll = std::make_shared<ScrollViewWidget>(list_);
         scroll->setFlexGrow(1.0f);                          // keeps the status line at the bottom
         auto footer = std::make_shared<FlexRow>(Widgets{std::make_shared<Spacer>(8, 1), status_, std::make_shared<Spacer>(1, 1, true), undo_,
-                                                        hidden_box_, label(tr("Hidden files"), 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}), std::make_shared<Spacer>(8, 1)});
+                                                        hidden_box_, label(tr("Hidden files"), textSize(TextRole::Body), ThemeRole::TextSecondary), std::make_shared<Spacer>(8, 1)});
         footer->setPadding(8);
         footer->setGap(8);
         footer->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        footer->setBackgroundColor({0.07f, 0.07f, 0.1f, 1.0f});
+        footer->setBackgroundColor(ThemeRole::Surface);
         auto folder = std::make_shared<FlexColumn>();
         folder->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         folder->setFlexGrow(1.0f);
         auto side = std::make_shared<ScrollViewWidget>(places_);
-        side->setBackgroundColor({0.07f, 0.09f, 0.13f, 1.0f});
+        side->setBackgroundColor(ThemeRole::Surface);
         side->setFixedSize(kSide * textScale(), 0);
         auto middle = std::make_shared<FlexRow>(Widgets{side, folder});
         middle->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         middle->setFlexGrow(1.0f);
         auto root = std::make_shared<FlexColumn>();
         root->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-        root->setBackgroundColor({0.08f, 0.1f, 0.14f, 1.0f});
+        root->setBackgroundColor(ThemeRole::Background);
         // (What's hidden would still take its room, so it's left out. The bar for what's
         // picked is below the list: the rows stay under the pointer.)
         lay_out_ = [this, r = std::weak_ptr(root), f = std::weak_ptr(folder), middle, scroll, footer] {
@@ -228,13 +228,13 @@ public:
 private:
     // ── Bits of window ───────────────────────────────────────────────────────
 
-    static std::shared_ptr<TextWidget> label(std::string s, float size, Color c) {
+    static std::shared_ptr<TextWidget> label(std::string s, float size, ThemeRole c) {
         auto t = std::make_shared<TextWidget>(std::move(s), size);
         t->setColor(c);
         return t;
     }
     static std::shared_ptr<ButtonWidget> button(const std::string& s, std::function<void()> f) {
-        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(tr(s), 14.0f), std::move(f));   // (its words: the desktop's language)
+        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(tr(s), textSize(TextRole::Body)), std::move(f));   // (its words: the desktop's language)
         b->setPadding(8);
         return b;
     }
@@ -303,12 +303,12 @@ private:
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
         if (const StickInfo* s = stickHere()) {
             const std::string dev = s->dev_, name = s->name_;
-            if (s->free_) w.push_back(label(trf("{0} free", {files::size(s->free_)}), 12.0f, {0.7f, 0.7f, 0.7f, 1.0f}));   // (a phone's isn't known here)
+            if (s->free_) w.push_back(label(trf("{0} free", {files::size(s->free_)}), textSize(TextRole::Body), ThemeRole::TextSecondary));   // (a phone's isn't known here)
             w.push_back(button(ICON_EJECT "  " + tr("Eject"), [this, dev, name] { eject(dev, name); }));
         }
         w.insert(w.begin() + 3, filter_);
         for (auto& c : w) header_->addChild(c);
-        header_->setBackgroundColor(changeable() ? Color{0.1f, 0.12f, 0.18f, 1.0f} : Color{0.08f, 0.12f, 0.16f, 1.0f});
+        header_->setBackgroundColor(changeable() ? ThemeRole::Surface : ThemeRole::Background);   // (one that can't be changed: set back)
         showPlaces();
         showHeadings();
     }
@@ -361,9 +361,9 @@ private:
         const float ts = textScale();
         auto heading = [this](const std::string& s, files::SortBy by) {
             const bool on = sort().by == by;
-            auto t = label(tr(s) + (on ? sort().down ? " " ICON_SMALL_DOWN : " " ICON_SMALL_UP : ""), 12.0f, on ? Color{0.85f, 0.9f, 1.0f, 1.0f} : Color{0.6f, 0.62f, 0.68f, 1.0f});
+            auto t = label(tr(s) + (on ? sort().down ? " " ICON_SMALL_DOWN : " " ICON_SMALL_UP : ""), textSize(TextRole::Body), on ? ThemeRole::Text : ThemeRole::TextSecondary);
             auto b = std::make_shared<ButtonWidget>(t, [this, by] { sortBy(by); });
-            b->setBackgroundColor({0.0f, 0.0f, 0.0f, 0.0f});
+            b->setBackgroundColor(kTransparent);
             b->setPadding(8);
             b->setAccessibilityLabel(trf(!on ? "Sort by {0}" : sort().down ? "Sort by {0}, now last to first" : "Sort by {0}, now first to last", {tr(s)}));
             return b;
@@ -672,7 +672,7 @@ private:
         picked_row_->clearChildren();
         XApplication::requestFrame();
         if (!n) { if (!counted_.empty()) say(counted_); return; }
-        Widgets w{label(trf("{0} selected", {std::to_string(n)}), 14.0f, {0.85f, 0.9f, 1.0f, 1.0f}), std::make_shared<Spacer>(1, 1, true)};
+        Widgets w{label(trf("{0} selected", {std::to_string(n)}), textSize(TextRole::Subtitle), ThemeRole::Text), std::make_shared<Spacer>(1, 1, true)};
         const size_t none = ListViewWidget::kNone;
         if (inTrash()) {
             w.push_back(button("Put Back", [this] { putBack(meant(none)); }));
@@ -811,8 +811,8 @@ private:
         auto field = std::make_shared<TextInputWidget>();
         field->setPasswordMode(true);
         field->setPadding(8);
-        field->setBackgroundColor({0.16f, 0.19f, 0.26f, 1.0f});
-        field->setBorderRadius(8);
+        field->setBackgroundColor(ThemeRole::Background);
+        field->setBorderRadius(radius::control);
         field->setAccessibilityLabel(tr("Password"));
         field->setFixedSize(380, 40);
         field->setAutofocus(true);
@@ -825,8 +825,8 @@ private:
         field->setOnSubmit([done](const std::string&) { XApplication::post(done); });
         auto go = button("Extract", done);
         go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
-        card({std::make_shared<TextWidget>(tr(again ? "That isn't its password" : "It needs a password"), 17.0f),
-              std::make_shared<TextWidget>("“" + shorter(files::shown(extracted_.substr(extracted_.rfind('/') + 1))) + "”", 14.0f), field,
+        card({std::make_shared<TextWidget>(tr(again ? "That isn't its password" : "It needs a password"), textSize(TextRole::Title)),
+              std::make_shared<TextWidget>("“" + shorter(files::shown(extracted_.substr(extracted_.rfind('/') + 1))) + "”", textSize(TextRole::Subtitle)), field,
               buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
     }
 
@@ -910,8 +910,9 @@ private:
         auto c = std::make_shared<FlexColumn>(std::move(in));
         c->setGap(12);
         c->setPadding(20);
-        c->setBackgroundColor(ThemeManager::getInstance().getCurrentTheme().surface);
-        c->setBorderRadius(12);
+        c->setBackgroundColor(ThemeRole::SurfaceRaised);
+        c->setRaised(true);
+        c->setBorderRadius(radius::card);
         c->setFixedSize(460.0f * textScale(), 0);
         c->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         OverlaySpec spec;
@@ -950,7 +951,7 @@ private:
         field->setOnSubmit([done](const std::string&) { XApplication::post(done); });   // (not while the field's still at it)
         auto go = button(ok, done);
         go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
-        card({std::make_shared<TextWidget>(tr(title), 17.0f), field, buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
+        card({std::make_shared<TextWidget>(tr(title), textSize(TextRole::Title)), field, buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
         // Typing replaces the name (once the field's there).
         XApplication::post([field] { XApplication::post([field] { field->selectAll(); }); });
     }
@@ -1030,12 +1031,12 @@ private:
         };
         auto keep = button("Keep Both", [answer] { answer(2); });
         keep->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
-        Widgets in{std::make_shared<TextWidget>(tr("That name is taken"), 17.0f),
-                   std::make_shared<TextWidget>(trf("“{0}” is there already.", {shorter(files::shown(e.text_))}), 14.0f),
+        Widgets in{std::make_shared<TextWidget>(tr("That name is taken"), textSize(TextRole::Title)),
+                   std::make_shared<TextWidget>(trf("“{0}” is there already.", {shorter(files::shown(e.text_))}), textSize(TextRole::Subtitle)),
                    std::make_shared<TextWidget>(tr(e.folder_ ? "Replacing it moves the folder that's there to the Trash, with all that's in it."
-                                                             : "Replacing it moves the one that's there to the Trash."), 13.0f)};
+                                                             : "Replacing it moves the one that's there to the Trash."), textSize(TextRole::Body))};
         if (e.items_ > 1) {
-            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(tr("Do the same for the others"), 13.0f)});
+            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(tr("Do the same for the others"), textSize(TextRole::Body))});
             same->setGap(8);
             same->setCrossAxisAlignment(CrossAxisAlignment::Center);
             in.push_back(same);

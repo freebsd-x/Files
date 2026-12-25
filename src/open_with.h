@@ -124,14 +124,14 @@ inline void show(const std::string& path, const std::string& name, std::optional
             say(fbx::xkit::trf("Opening with {0}…", {fbx::xkit::tr(a.name)}));
         };
         for (size_t i = 0; i < apps.size(); ++i) {
-            auto text = std::make_shared<TextWidget>(words[i], 14.0f);
+            auto text = std::make_shared<TextWidget>(words[i], textSize(TextRole::Body));
             auto b = std::make_shared<ButtonWidget>(text, [st, i, paint, go] {
                 if (st->picked == i) { XApplication::post(go); return; }     // (a second click opens)
                 st->picked = i;
                 paint();
             });
             b->setPadding(10);
-            b->setBorderRadius(6);
+            b->setBorderRadius(radius::control);
             st->rows.push_back(b);
             list->addChild(b);
         }
@@ -140,13 +140,13 @@ inline void show(const std::string& path, const std::string& name, std::optional
         auto always = std::make_shared<CheckboxWidget>(false, [st](bool on) { st->always = on; });
         const std::string always_words = ending.empty() ? fbx::xkit::tr("Always use this app for this kind of file") : fbx::xkit::trf("Always use this app to open {0} files", {ending});
         always->setAccessibilityLabel(always_words);
-        auto always_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{always, std::make_shared<TextWidget>(always_words, 13.0f)});
+        auto always_row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{always, std::make_shared<TextWidget>(always_words, textSize(TextRole::Body))});
         always_row->setGap(8);
         always_row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        auto open_b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr("Open"), 14.0f), [go] { XApplication::post(go); });
+        auto open_b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr("Open"), textSize(TextRole::Body)), [go] { XApplication::post(go); });
         open_b->setPadding(8);
         open_b->setColor(theme.accent);
-        auto cancel = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr("Cancel"), 14.0f), [st] {
+        auto cancel = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr("Cancel"), textSize(TextRole::Body)), [st] {
             if (st->id) OverlayManager::instance().dismiss(std::exchange(st->id, 0));
             XApplication::requestFrame();
         });
@@ -157,8 +157,9 @@ inline void show(const std::string& path, const std::string& name, std::optional
         auto card = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{title, list, always_row, buttons});
         card->setGap(12);
         card->setPadding(20);
-        card->setBackgroundColor(theme.surface);
-        card->setBorderRadius(12);
+        card->setBackgroundColor(ThemeRole::SurfaceRaised);
+        card->setRaised(true);
+        card->setBorderRadius(radius::card);
         card->setFixedSize(420.0f, 0);
         card->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         card->setAccessibilityLabel(fbx::xkit::tr("Open with"));

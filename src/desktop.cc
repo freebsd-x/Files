@@ -362,7 +362,7 @@ private:
         t->setPadding(4);
         t->setCrossAxisAlignment(CrossAxisAlignment::Center);
         t->setFixedSize(box.w - 6.0f, box.h - 4.0f);
-        t->setBorderRadius(6);
+        t->setBorderRadius(radius::control);
         const bool on = i < picked_.size() && picked_[i];
         if (on || i == current_) {
             Color c = ThemeManager::getInstance().getCurrentTheme().accent;
@@ -640,10 +640,10 @@ private:
             files::call(FilesOpcode::Answer, FilesAnswer{job, choice, rest->checked() ? 1u : 0u}, {}, nullptr);
             dropCard();
         };
-        Widgets in{std::make_shared<TextWidget>(fbx::xkit::tr("That name is taken"), 17.0f),
-                   std::make_shared<TextWidget>(fbx::xkit::trf("“{0}” is on the desktop already.", {files::shown(e.text_)}), 14.0f)};
+        Widgets in{std::make_shared<TextWidget>(fbx::xkit::tr("That name is taken"), textSize(TextRole::Title)),
+                   std::make_shared<TextWidget>(fbx::xkit::trf("“{0}” is on the desktop already.", {files::shown(e.text_)}), textSize(TextRole::Subtitle))};
         if (e.items_ > 1) {
-            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(fbx::xkit::tr("Do the same for the others"), 13.0f)});
+            auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(fbx::xkit::tr("Do the same for the others"), textSize(TextRole::Body))});
             same->setGap(8);
             same->setCrossAxisAlignment(CrossAxisAlignment::Center);
             in.push_back(same);
@@ -680,7 +680,7 @@ private:
         };
         field->setOnSubmit([done](const std::string&) { XApplication::post(done); });
         const desk::Box b = grid_.boxOf(cells_[i]);
-        card({std::make_shared<TextWidget>(fbx::xkit::tr("Rename"), 15.0f), field}, overlay::Rect{b.x, b.y, b.w, b.h}, [] {});
+        card({std::make_shared<TextWidget>(fbx::xkit::tr("Rename"), textSize(TextRole::Subtitle)), field}, overlay::Rect{b.x, b.y, b.w, b.h}, [] {});
         XApplication::post([field] { XApplication::post([field] { field->selectAll(); }); });
     }
 
@@ -689,11 +689,11 @@ private:
         const Entry& e = entries_[i];
         const desk::Kind kind = desk::kindOf(e.name, e.folder());
         auto line = [](const std::string& what, const std::string& is) {
-            auto a = std::make_shared<TextWidget>(fbx::xkit::tr(what), 13.0f);
-            a->setColor({0.65f, 0.68f, 0.75f, 1.0f});
+            auto a = std::make_shared<TextWidget>(fbx::xkit::tr(what), textSize(TextRole::Body));
+            a->setColor(ThemeRole::TextSecondary);
             auto w = std::make_shared<FlexColumn>(Widgets{a});
             w->setFixedSize(90, 0);
-            auto r = std::make_shared<FlexRow>(Widgets{w, std::make_shared<TextWidget>(is, 13.0f)});
+            auto r = std::make_shared<FlexRow>(Widgets{w, std::make_shared<TextWidget>(is, textSize(TextRole::Body))});
             r->setGap(8);
             return r;
         };
@@ -701,7 +701,7 @@ private:
         type[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(type[0])));
         type = fbx::xkit::tr(type);
         if (const std::string end = desk::ending(e.name); !end.empty() && !e.folder()) type += " (." + end + ")";
-        Widgets in{std::make_shared<TextWidget>(files::shown(e.name), 17.0f), line("Type", type), line("Location", "~/Desktop")};
+        Widgets in{std::make_shared<TextWidget>(files::shown(e.name), textSize(TextRole::Title)), line("Type", type), line("Location", "~/Desktop")};
         if (!e.folder()) in.push_back(line("Size", files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size)))));
         in.push_back(line("Modified", files::date(e.mtime)));
         in.push_back(buttons({button("Close", [this] { dropCard(); })}));
@@ -863,7 +863,7 @@ private:
     // ── Cards ───────────────────────────────────────────────────────────────
 
     static std::shared_ptr<ButtonWidget> button(const std::string& s, std::function<void()> f) {
-        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr(s), 14.0f), std::move(f));
+        auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fbx::xkit::tr(s), textSize(TextRole::Body)), std::move(f));
         b->setPadding(8);
         return b;
     }
@@ -879,8 +879,9 @@ private:
         auto c = std::make_shared<FlexColumn>(std::move(in));
         c->setGap(10);
         c->setPadding(16);
-        c->setBackgroundColor(ThemeManager::getInstance().getCurrentTheme().surface);
-        c->setBorderRadius(10);
+        c->setBackgroundColor(ThemeRole::SurfaceRaised);
+        c->setRaised(true);
+        c->setBorderRadius(radius::card);
         c->setFixedSize(360.0f, 0);
         c->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         OverlaySpec spec;
