@@ -650,7 +650,7 @@ private:
         }
         in.push_back(buttons({button("Stop", [answer] { answer(4); }), button("Skip", [answer] { answer(3); }),
                               button("Replace", [answer] { answer(1); }), button("Keep Both", [answer] { answer(2); })}));
-        card(std::move(in), std::nullopt, [job = e.job_] { files::call(FilesOpcode::Answer, FilesAnswer{job, 4, 0}, {}, nullptr); });
+        card(std::move(in), std::nullopt, [job = e.job_] { files::call(FilesOpcode::Answer, FilesAnswer{job, 4, 0}, {}, nullptr); }, true);
     }
 
     void rename(size_t i) {
@@ -874,7 +874,8 @@ private:
         return r;
     }
     // Beside what it's about (`at`): centred, a card of the desktop's could be under windows.
-    void card(Widgets in, std::optional<overlay::Rect> at, std::function<void()> esc) {
+    // A question the copying waits for `stays`: closed unanswered, it would wait for ever.
+    void card(Widgets in, std::optional<overlay::Rect> at, std::function<void()> esc, bool stays = false) {
         dropCard();
         auto c = std::make_shared<FlexColumn>(std::move(in));
         c->setGap(10);
@@ -888,6 +889,7 @@ private:
         spec.content = c;
         if (at) { spec.anchor = *at; spec.preferred = overlay::Side::Right; }
         else spec.centered = true;
+        spec.stays = stays;
         spec.on_dismiss = [this] { card_ = 0; card_esc_ = nullptr; };
         card_esc_ = std::move(esc);
         card_ = OverlayManager::instance().show(std::move(spec));
