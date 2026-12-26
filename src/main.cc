@@ -941,8 +941,15 @@ private:
         card_ = OverlayManager::instance().show(std::move(spec));
         XApplication::requestFrame();
     }
+    // At once, or when the name being typed is done with: that isn't taken away.
+    void whenTyped(std::function<void()> then) {
+        if (typing_) after_typing_ = std::move(then);
+        else then();
+    }
     void dropCard() {
         card_esc_ = nullptr;
+        typing_ = false;
+        if (after_typing_) XApplication::post([this, then = std::exchange(after_typing_, nullptr)] { whenTyped(then); });
         if (card_) OverlayManager::instance().dismiss(std::exchange(card_, 0));
         XApplication::requestFrame();
     }
@@ -970,6 +977,7 @@ private:
         auto go = button(ok, done);
         go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
         card({std::make_shared<TextWidget>(tr(title), textSize(TextRole::Title)), field, buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
+        typing_ = true;
         // Typing replaces the name (once the field's there).
         XApplication::post([field] { XApplication::post([field] { field->selectAll(); }); });
     }
@@ -1024,17 +1032,17 @@ private:
                                             : e.items_ ? static_cast<float>(e.item_) / static_cast<float>(e.items_) : 0.0f);
                 break;
             }
-            case FilesEventKind::Question: question(e); break;
+            case FilesEventKind::Question: whenTyped([this, e] { if (e.job_ == job_) question(e); }); break;
             case FilesEventKind::Done:
                 job_ = 0;
-                dropCard();
+                if (!typing_) dropCard();                      // (its question; a name being typed stays)
                 visible(job_row_, false);
                 if (verb_ == FilesVerb::Move) cut_.clear();
                 canUndo(e.folder_ != 0);
                 list_->pickNone();
                 reload({}, e.text_);
-                if (verb_ == FilesVerb::Unpack && (e.error_ == ENEEDAUTH || e.error_ == EAUTH)) askPassword(e.error_ == EAUTH);
-                else if (e.failed_) Dialog::alert(tr(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done"), tr(e.text_));
+                if (verb_ == FilesVerb::Unpack && (e.error_ == ENEEDAUTH || e.error_ == EAUTH)) whenTyped([this, again = e.error_ == EAUTH] { askPassword(again); });
+                else if (e.failed_) whenTyped([this, e] { Dialog::alert(tr(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done"), tr(e.text_)); });
                 break;
         }
         XApplication::requestFrame();
@@ -1165,7 +1173,8 @@ private:
     std::string extracted_;                     // the archive, when its password is asked for
     FilesVerb verb_{FilesVerb::Copy};
     uint64_t card_ = 0;
-    std::function<void()> card_esc_, lay_out_;
+    bool typing_ = false;                                    // the card up is one a name is typed in
+    std::function<void()> card_esc_, after_typing_, lay_out_;
 
     std::shared_ptr<TextWidget> path_, status_, none_, job_text_;
     std::shared_ptr<ListViewWidget> list_, places_;
