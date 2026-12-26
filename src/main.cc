@@ -83,6 +83,7 @@ public:
 
         list_ = std::make_shared<ListViewWidget>();
         list_->setOnOpen([this](size_t i) { open(i); });
+        list_->setOpenByDoubleClick(true);
         list_->setOnMenu([this](size_t i, float x, float y) { menu(i, x, y); });
         list_->setOnPicked([this] { showPicked(); });
         list_->setDragData([this](size_t i) -> std::optional<std::string> {
