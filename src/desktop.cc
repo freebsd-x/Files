@@ -239,7 +239,8 @@ private:
             }
             if (!then_rename_.empty()) {
                 const std::string name = std::exchange(then_rename_, {});
-                for (size_t i = 0; i < entries_.size(); ++i) if (entries_[i].name == name) { pickOnly(i); rename(i); break; }
+                // (Not over a question that's just come: it would close without an answer.)
+                for (size_t i = 0; i < entries_.size(); ++i) if (entries_[i].name == name) { pickOnly(i); if (!asked_) rename(i); break; }
             }
         });
     }
@@ -877,6 +878,7 @@ private:
     // A question the copying waits for `stays`: closed unanswered, it would wait for ever.
     void card(Widgets in, std::optional<overlay::Rect> at, std::function<void()> esc, bool stays = false) {
         dropCard();
+        asked_ = stays;
         auto c = std::make_shared<FlexColumn>(std::move(in));
         c->setGap(10);
         c->setPadding(16);
@@ -890,7 +892,7 @@ private:
         if (at) { spec.anchor = *at; spec.preferred = overlay::Side::Right; }
         else spec.centered = true;
         spec.stays = stays;
-        spec.on_dismiss = [this] { card_ = 0; card_esc_ = nullptr; };
+        spec.on_dismiss = [this] { card_ = 0; card_esc_ = nullptr; asked_ = false; };
         card_esc_ = std::move(esc);
         card_ = OverlayManager::instance().show(std::move(spec));
         XApplication::requestFrame();
@@ -945,6 +947,7 @@ private:
     uint32_t job_ = 0;
     FilesVerb verb_{};
     uint64_t card_ = 0;
+    bool asked_ = false;                                  // it's a question the copying waits for
     std::function<void()> card_esc_;
     std::shared_ptr<FlexColumn> holder_;
 };
