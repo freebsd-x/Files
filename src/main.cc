@@ -795,8 +795,13 @@ private:
             std::vector<std::string> all;
             for (const auto& e : files::entries(r.data)) all.push_back(e.path);
             if (all.empty()) { say("The Trash is empty."); return; }
+            if (!inTrash() || Dialog::isOpen()) return;          // (gone elsewhere meanwhile, or pressed twice)
             Dialog::confirm(tr("Empty the Trash?"), trf(all.size() == 1 ? "1 item is deleted for good. This can't be undone." : "{0} items are deleted for good. This can't be undone.", {std::to_string(all.size())}),
-                            tr("Empty Trash"), [this, all] { run(FilesVerb::Empty, all); });
+                            tr("Empty Trash"), [this, all] {
+                                size_t bytes = 0;
+                                for (const auto& p : all) bytes += p.size() + 1;
+                                run(FilesVerb::Empty, bytes < (7u << 20) ? all : std::vector<std::string>{});   // (more names than can be sent: all of it)
+                            });
             XApplication::requestFrame();
         });
     }
