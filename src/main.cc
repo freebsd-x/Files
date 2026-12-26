@@ -788,9 +788,17 @@ private:
         if (!rows.empty() && inTrash()) run(FilesVerb::Restore, pathsOf(rows));
     }
     void emptyTrash() {
-        if (entries_.empty()) { say("The Trash is empty."); return; }
-        Dialog::confirm(tr("Empty the Trash?"), trf(entries_.size() == 1 ? "1 item is deleted for good. This can't be undone." : "{0} items are deleted for good. This can't be undone.", {std::to_string(entries_.size())}),
-                        tr("Empty Trash"), [this] { run(FilesVerb::Empty, {}); });
+        // As it is now, and all of it: the list may be older, or filtered. What's counted here
+        // is what goes, not what comes to the Trash while the question is there.
+        files::call(FilesOpcode::ListTrash, {}, [this](files::Reply r) {
+            if (r.error) { say(r.text); return; }
+            std::vector<std::string> all;
+            for (const auto& e : files::entries(r.data)) all.push_back(e.path);
+            if (all.empty()) { say("The Trash is empty."); return; }
+            Dialog::confirm(tr("Empty the Trash?"), trf(all.size() == 1 ? "1 item is deleted for good. This can't be undone." : "{0} items are deleted for good. This can't be undone.", {std::to_string(all.size())}),
+                            tr("Empty Trash"), [this, all] { run(FilesVerb::Empty, all); });
+            XApplication::requestFrame();
+        });
     }
 
     // ── Archives ─────────────────────────────────────────────────────────────
