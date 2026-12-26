@@ -620,10 +620,14 @@ private:
         // On a phone or camera: a copy here is opened (and changes to it stay here).
         if (deviceHere()) {
             say(trf("Getting {0} from {1}…", {name, std::string(deviceHere()->name_)}));
-            files::call(FilesOpcode::Fetch, {path}, [this, name](files::Reply r) {
+            files::call(FilesOpcode::Fetch, {path}, [this, name, device = std::string(deviceHere()->name_)](files::Reply r) {
                 const auto got = files::texts(r.data);
                 if (r.error || got.empty()) { say(r.text.empty() ? "It couldn't be got from there." : r.text); return; }
                 openWith(got.front(), name);
+                if (got.size() > 1 && !got[1].empty())
+                    Dialog::alert(tr("Your earlier copy is in Downloads"), trf("“{0}” was opened before and may have been changed here, so that copy was kept, as “{1}”.",
+                                  {files::shown(name), files::shown(got[1].substr(got[1].rfind('/') + 1))}));
+                else say(trf("This is a copy. Changes to it don't go to {0}.", {device}));
             });
             return;
         }
