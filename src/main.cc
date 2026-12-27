@@ -539,7 +539,7 @@ private:
         password->setPasswordMode(true);
         auto keep = std::make_shared<CheckboxWidget>(it.kept);
         keep->setAccessibilityLabel(tr("Remember the password"));
-        (!known && it.computer.empty() ? computer : !known && it.folder.empty() ? folder : it.user.empty() && why.empty() ? user : password)->setAutofocus(true);
+        (!known && it.computer.empty() ? computer : !known && it.folder.empty() && why.empty() ? folder : it.user.empty() && why.empty() ? user : password)->setAutofocus(true);
         auto chosen = std::make_shared<std::pair<std::string, std::string>>(it.computer, it.address);   // (one of those nearby, and where)
         auto done = [this, it, computer, folder, user, password, keep, chosen] {
             Share to = it;
@@ -550,14 +550,17 @@ private:
             }
             to.user = user->text();
             if (to.computer.empty()) { (void)XApplication::focusWidget(computer); return; }
-            if (to.folder.empty()) { (void)XApplication::focusWidget(folder); return; }
             // (A guest has none.)
             const Password with{password->text(), keep->checked() && !to.user.empty() ? "keep" : "", {}};
             to.kept = keep->checked();
             dropCard();
             openShare(to, with);
         };
-        for (const auto& f : {computer, folder, user, password}) f->setOnSubmit([done](const std::string&) { XApplication::post(done); });
+        for (const auto& f : {user, password}) f->setOnSubmit([done](const std::string&) { XApplication::post(done); });
+        // (Enter goes on to what's still to be said; only Open is a guest's, or asks which folders there are.)
+        computer->setOnSubmit([done, folder](const std::string&) { XApplication::post([done, folder] { if (folder->text().empty()) (void)XApplication::focusWidget(folder); else done(); }); });
+        folder->setOnSubmit([done, user](const std::string& s) { XApplication::post([done, user, none = s.empty()] { if (none && user->text().empty()) (void)XApplication::focusWidget(user); else done(); }); });
+        if (!known) folder->setPlaceholder(tr("Empty: choose from a list"));
         auto go = button("Open", done);
         go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
         Widgets in{std::make_shared<TextWidget>(known ? trf("Open {0}", {files::shown(it.name)}) : tr("A folder another computer shares"), textSize(TextRole::Title))};
@@ -644,6 +647,7 @@ private:
     // that is ("kept"); and the keychain's own, if that has to be unlocked first.
     struct Password { std::string text{}, how{}, keychain{}; };
     void openShare(const Share& it, const Password& with) {
+        if (it.folder.empty()) { askFolders(it, with); return; }
         say(trf("Connecting to {0}…", {files::shown(it.computer)}));
         files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, with.text, with.how, with.keychain, it.address}, [this, it, with](files::Reply r) {
             if (r.error == kShareKeychainNew || r.error == kShareKeychainLocked || r.error == kShareKeychainWrong) {
@@ -669,6 +673,47 @@ private:
             askShares();
             go(r.text);
         });
+    }
+    // No folder was named: which does the computer share?
+    void askFolders(const Share& it, const Password& with) {
+        say(trf("Connecting to {0}…", {files::shown(it.computer)}));
+        files::call(FilesOpcode::ShareFolders, {it.computer, it.user, with.text, it.address}, [this, it, with](files::Reply r) {
+            if (r.error == ENOTSUP) {
+                say("");
+                whenTyped([this, it, with] { askHelper(it, with, ""); });
+                return;
+            }
+            const auto names = files::texts(r.data);
+            const std::string why = r.error ? r.text : names.empty() ? "That computer doesn't say which folders it shares. Type the folder's name." : "";
+            say(why);
+            if (!why.empty()) { whenTyped([this, it, why] { askShare(it, why); }); return; }
+            Share at = it;
+            if (!r.text.empty()) at.address = r.text;            // (found there: not looked for again)
+            whenTyped([this, at, with, names] { chooseFolder(at, with, names); });
+        });
+    }
+    void chooseFolder(const Share& it, const Password& with, const std::vector<std::string>& names) {
+        auto list = std::make_shared<FlexColumn>(Widgets{});
+        list->setGap(2);
+        list->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        std::shared_ptr<ButtonWidget> first;
+        for (const auto& n : names) {
+            auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fitted(files::shown(n), textSize(TextRole::Body), 390.0f * textScale(), false), textSize(TextRole::Body)), [this, it, with, n] {
+                Share to = it;
+                to.folder = n;
+                dropCard();
+                openShare(to, with);
+            });
+            b->setPadding(6);
+            b->setAccessibilityLabel(files::shown(n));
+            if (!first) first = b;
+            list->addChild(b);
+        }
+        auto view = std::make_shared<ScrollViewWidget>(list);
+        view->setFixedSize(0, 34.0f * textScale() * static_cast<float>(std::min<size_t>(names.size(), 7)));
+        card({std::make_shared<TextWidget>(trf("Folders on {0}", {files::shown(it.computer)}), textSize(TextRole::Title)), view,
+              buttons({button("Cancel", [this] { dropCard(); })})}, [] {});
+        XApplication::post([first] { (void)XApplication::focusWidget(first); });
     }
     // A password for a computer that isn't surely the one at that address: asked first.
     void askMoved(const Share& it, const Password& with, const std::string& address) {
