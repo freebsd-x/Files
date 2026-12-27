@@ -505,6 +505,9 @@ private:
         for (const auto& n : shares_) if (!n.path.empty() && (path == n.path || path.starts_with(n.path + "/"))) return &n;
         return nullptr;
     }
+    struct Near { std::string shown, computer, address; };
+    struct { int left = 0; bool wall = false; std::vector<Near> found{}; } near_;   // the last look round, or the one that's on
+    std::function<void()> near_show_;
     void askShares() {
         files::call(FilesOpcode::Shares, {}, [this](files::Reply r) {
             if (r.error) return;
@@ -598,33 +601,42 @@ private:
         auto all = std::make_shared<FlexColumn>(Widgets{says, view});
         all->setGap(6);
         all->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
-        struct Look { int left = 2; bool wall = false; std::vector<std::string> at; };
-        auto look = std::make_shared<Look>();
+        near_show_ = [this, choose = std::move(choose), says = std::weak_ptr(says), list = std::weak_ptr(list), view = std::weak_ptr(view)] {
+            const auto s = says.lock();
+            const auto l = list.lock();
+            const auto v = view.lock();
+            if (!s || !l || !v) return;                          // (the card has gone)
+            const auto& all = near_.found;
+            l->clearChildren();
+            for (const auto& f : all) {
+                // (Two of one name: told apart by where they are.)
+                const bool one = std::count_if(all.begin(), all.end(), [&](const Near& o) { return o.shown == f.shown; }) < 2;
+                const std::string name = one ? f.shown : f.shown + " (" + f.address + ")";
+                auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fitted(name, textSize(TextRole::Body), 390.0f * textScale(), false), textSize(TextRole::Body)),
+                                                        [choose, f] { choose(f.computer, f.address); });
+                b->setPadding(6);
+                b->setAccessibilityLabel(name);
+                l->addChild(b);
+            }
+            v->setVisibility(!all.empty());
+            v->setFixedSize(0, 34.0f * textScale() * static_cast<float>(std::min<size_t>(all.size(), 3)));
+            s->setText(tr(!all.empty() ? "Nearby" : near_.left > 0 ? "Looking for computers nearby…"
+                          : near_.wall ? "No computers were found. The firewall is on, and may keep their answers out. You can type the name."
+                                       : "No computers were found. You can type the name."));
+            XApplication::requestFrame();
+        };
+        // (Closed and opened again before that look was over: it's still that one.)
+        if (near_.left > 0) { near_show_(); return all; }
+        near_ = {.left = 2};
         for (const char* way : {"bonjour", "windows"})
-            files::call(FilesOpcode::Nearby, {way}, [look, choose, says = std::weak_ptr(says), list = std::weak_ptr(list), view = std::weak_ptr(view)](files::Reply r) {
-                const auto s = says.lock();
-                const auto l = list.lock();
-                const auto v = view.lock();
-                if (!s || !l || !v) return;                      // (the card has gone)
-                --look->left;
-                look->wall = look->wall || r.job == 1;
+            files::call(FilesOpcode::Nearby, {way}, [this](files::Reply r) {
+                --near_.left;
+                near_.wall = near_.wall || r.job == 1;
                 const auto t = files::texts(r.data);
-                for (size_t i = 0; !r.error && i + 2 < t.size(); i += 3) {
-                    if (std::find(look->at.begin(), look->at.end(), t[i + 2]) != look->at.end()) continue;
-                    look->at.push_back(t[i + 2]);
-                    auto name = std::make_shared<TextWidget>(fitted(t[i], textSize(TextRole::Body), 390.0f * textScale(), false), textSize(TextRole::Body));
-                    auto b = std::make_shared<ButtonWidget>(name, [choose, computer = t[i + 1], address = t[i + 2]] { choose(computer, address); });
-                    b->setPadding(6);
-                    b->setAccessibilityLabel(t[i]);
-                    l->addChild(b);
-                }
-                const size_t n = look->at.size();
-                v->setVisibility(n > 0);
-                v->setFixedSize(0, 34.0f * textScale() * static_cast<float>(std::min<size_t>(n, 3)));
-                s->setText(tr(n > 0 ? "Nearby" : look->left > 0 ? "Looking for computers nearby…"
-                              : look->wall ? "No computers were found. The firewall is on, and may keep their answers out. You can type the name."
-                                           : "No computers were found. You can type the name."));
-                XApplication::requestFrame();
+                const size_t before = near_.found.size();
+                for (size_t i = 0; !r.error && i + 2 < t.size(); i += 3)
+                    if (std::none_of(near_.found.begin(), near_.found.end(), [&](const Near& o) { return o.address == t[i + 2]; })) near_.found.push_back({t[i], t[i + 1], t[i + 2]});
+                if (near_show_ && (near_.found.size() != before || near_.left == 0)) near_show_();
             });
         return all;
     }
@@ -658,8 +670,7 @@ private:
             go(r.text);
         });
     }
-    // Its password is kept, but a computer of that name answers from somewhere new. Anybody can
-    // say they're it: asked first.
+    // A password for a computer that isn't surely the one at that address: asked first.
     void askMoved(const Share& it, const Password& with, const std::string& address) {
         auto go = button("Use the Password", [this, it, with, address] {
             Share to = it;
@@ -667,9 +678,9 @@ private:
             dropCard();
             openShare(to, with);
         });
-        auto says = label(trf("It isn't where it was. A computer that says it's {0} answers at {1}. The network may have given it a new address, but another computer could use its name too. Is it the right one?", {files::shown(it.computer), address}), textSize(TextRole::Body), ThemeRole::TextSecondary);
+        auto says = label(trf("A computer answers at {1}, but it isn't sure that it's {0}. This may be another network, or its address has changed, and another computer can use its name. Is it the right one?", {files::shown(it.computer), address}), textSize(TextRole::Body), ThemeRole::TextSecondary);
         says->setWrap(true);
-        card({std::make_shared<TextWidget>(trf("Use the remembered password for {0}?", {files::shown(it.computer)}), textSize(TextRole::Title)), says,
+        card({std::make_shared<TextWidget>(trf("Use the password for {0} there?", {files::shown(it.computer)}), textSize(TextRole::Title)), says,
               buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
     }
     // What opens them is a package of its own, and a lot for something few need: got when it's
