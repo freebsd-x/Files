@@ -584,6 +584,11 @@ private:
                 whenTyped([this, it, with, e = r.error] { askKeychain(it, with, e); });
                 return;
             }
+            if (r.error == ENOTSUP) {                   // (what opens them isn't installed)
+                say("");
+                whenTyped([this, it, with] { askHelper(it, with, ""); });
+                return;
+            }
             if (r.error) {
                 say(r.text);
                 whenTyped([this, it, why = r.text] { askShare(it, why); });
@@ -591,6 +596,35 @@ private:
             }
             askShares();
             go(r.text);
+        });
+    }
+    // What opens them is a package of its own, and a lot for something few need: got when it's
+    // wanted. Then the share's opened, if nobody went elsewhere meanwhile.
+    void askHelper(const Share& it, const Password& with, const std::string& why) {
+        auto go = button("Install", [this, it, with] { dropCard(); getHelper(it, with, "install", at_); });
+        go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
+        Widgets in{std::make_shared<TextWidget>(tr("Something has to be installed first"), textSize(TextRole::Title))};
+        const auto line = [&](const std::string& s, ThemeRole c) {
+            auto t = label(s, textSize(TextRole::Body), c);
+            t->setWrap(true);
+            in.push_back(t);
+        };
+        if (!why.empty()) line(tr(why), ThemeRole::Danger);
+        line(tr("Folders shared by Windows computers and network disks are opened with Samba, which isn't part of the desktop. The package is freebsd-x-shares; with what it needs it's about 140 MB."), ThemeRole::TextSecondary);
+        in.push_back(buttons({button("Cancel", [this] { dropCard(); }), go}));
+        card(std::move(in), [] {});
+    }
+    void getHelper(const Share& it, const Password& with, const char* how, const std::string& from) {
+        if (std::string_view(how) == "install") say("Installing freebsd-x-shares…");
+        files::call(FilesOpcode::ShareHelper, {how}, [this, it, with, from](files::Reply r) {
+            if (r.error == EINPROGRESS) { getHelper(it, with, "wait", from); return; }
+            say("");
+            // (Another question may be up by now, or a name being typed: that isn't taken away.)
+            const bool free = at_ == from && !typing_ && !card_;
+            if (r.error && free) askHelper(it, with, r.text);
+            else if (r.error) say(r.text);
+            else if (free) openShare(it, with);
+            else say("Shared folders can be opened now.");
         });
     }
     // The keychain has to be unlocked first; or has no password yet, and gets one.
