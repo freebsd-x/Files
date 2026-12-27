@@ -333,7 +333,10 @@ private:
         for (const auto& d : drives_)
             if (std::none_of(sticks_.begin(), sticks_.end(), [&](const StickInfo& s) { return d.path == s.path_; }))
                 now.push_back({Place::Drive, trf("Drive {0}", {files::shown(d.name)}), d.path});
-        for (const auto& n : shares_) now.push_back({Place::Share, files::shown(n.name), n.path, n.name});
+        for (const auto& n : shares_) {                    // (its computer too only if it takes that to tell it from another)
+            const bool alone = std::count_if(shares_.begin(), shares_.end(), [&](const Share& o) { return o.folder == n.folder; }) == 1;
+            now.push_back({Place::Share, files::shown(alone ? n.folder : n.name), n.path, n.name});
+        }
         now.push_back({Place::AddShare, "Shared folder…", ""});
         if (now != there_) {
             there_ = std::move(now);
@@ -341,8 +344,9 @@ private:
             std::vector<ListRow> rows;
             for (const auto& p : there_) {
                 const bool own = p.kind == Place::Stick || p.kind == Place::Share;       // (a name of its own; it may be closed)
-                rows.push_back({own ? p.name : tr(p.name), kIcons[p.kind], {}, own && p.path.empty(), {},
-                                p.kind == Place::Stick || (p.kind == Place::Share && !p.path.empty()) ? ICON_EJECT : ""});
+                ListRow row{.text = own ? p.name : tr(p.name), .icon = kIcons[p.kind], .dim = own && p.path.empty(), .menu = p.kind == Place::Share};
+                if (p.kind == Place::Stick || (p.kind == Place::Share && !p.path.empty())) row.button = ICON_EJECT;
+                rows.push_back(std::move(row));
             }
             places_->setRows(std::move(rows));
         }
