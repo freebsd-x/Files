@@ -51,12 +51,17 @@ public:
 
     // One of those at the side.
     struct Place {
-        enum Kind { Home, Folder, Trash, Snapshots, Drive, Stick } kind;
+        enum Kind { Home, Folder, Trash, Snapshots, Drive, Stick, Share, AddShare } kind;
         std::string name, path;
         std::string dev{};          // a stick's: path is empty until it's opened
         bool operator==(const Place&) const = default;
     };
 
+    // A folder another computer shares: in the list, and open if it has a path.
+    struct Share {
+        std::string name, path, computer, folder, user;
+        bool operator==(const Share&) const = default;
+    };
 
     // Asked before the sandbox: the home folder, where its snapshots are, the time zone.
     Files() {
@@ -112,7 +117,12 @@ public:
             XApplication::requestFocus(nullptr);           // (the keys are for the folder then)
             goPlace(Place(there_[i]));
         });
-        places_->setOnButton([this](size_t i) { if (i < there_.size()) eject(there_[i].dev, there_[i].name); });
+        places_->setOnButton([this](size_t i) {
+            if (i >= there_.size()) return;
+            if (there_[i].kind == Place::Share) closeShare(there_[i].path, there_[i].name);
+            else eject(there_[i].dev, there_[i].name);
+        });
+        places_->setOnMenu([this](size_t i, float x, float y) { placeMenu(i, x, y); });
         filter_ = std::make_shared<TextInputWidget>();
         filter_->setPlaceholder(tr("Filter"));
         filter_->setAccessibilityLabel(tr("Filter this folder by name"));
@@ -323,11 +333,17 @@ private:
         for (const auto& d : drives_)
             if (std::none_of(sticks_.begin(), sticks_.end(), [&](const StickInfo& s) { return d.path == s.path_; }))
                 now.push_back({Place::Drive, trf("Drive {0}", {files::shown(d.name)}), d.path});
+        for (const auto& n : shares_) now.push_back({Place::Share, files::shown(n.name), n.path, n.name});
+        now.push_back({Place::AddShare, "Shared folder…", ""});
         if (now != there_) {
             there_ = std::move(now);
-            static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive, ListRow::Icon::Drive};
+            static constexpr ListRow::Icon kIcons[] = {ListRow::Icon::Home, ListRow::Icon::Folder, ListRow::Icon::Trash, ListRow::Icon::Past, ListRow::Icon::Drive, ListRow::Icon::Drive, ListRow::Icon::Drive, ListRow::Icon::Folder};
             std::vector<ListRow> rows;
-            for (const auto& p : there_) rows.push_back({p.kind == Place::Stick ? p.name : tr(p.name), kIcons[p.kind], {}, p.kind == Place::Stick && p.path.empty(), {}, p.kind == Place::Stick ? ICON_EJECT : ""});
+            for (const auto& p : there_) {
+                const bool own = p.kind == Place::Stick || p.kind == Place::Share;       // (a name of its own; it may be closed)
+                rows.push_back({own ? p.name : tr(p.name), kIcons[p.kind], {}, own && p.path.empty(), {},
+                                p.kind == Place::Stick || (p.kind == Place::Share && !p.path.empty()) ? ICON_EJECT : ""});
+            }
             places_->setRows(std::move(rows));
         }
         // The innermost one that the folder is in.
@@ -342,6 +358,8 @@ private:
     void goPlace(const Place& p) {
         if (p.kind == Place::Snapshots) goSnapshots();
         else if (p.kind == Place::Stick && p.path.empty()) openStick(p.dev);
+        else if (p.kind == Place::AddShare) askShare({}, "");
+        else if (p.kind == Place::Share && p.path.empty()) { if (const Share* n = shareNamed(p.dev)) askShare(*n, ""); }
         else go(p.path);
     }
     // Which of the usual folders there are, from the home folder's list.
@@ -471,6 +489,116 @@ private:
         });
     }
 
+    // ── Folders other computers share ────────────────────────────────────────
+
+    [[nodiscard]] const Share* shareNamed(const std::string& name) const {
+        for (const auto& n : shares_) if (n.name == name) return &n;
+        return nullptr;
+    }
+    [[nodiscard]] const Share* shareOf(const std::string& path) const {
+        for (const auto& n : shares_) if (!n.path.empty() && (path == n.path || path.starts_with(n.path + "/"))) return &n;
+        return nullptr;
+    }
+    void askShares() {
+        files::call(FilesOpcode::Shares, {}, [this](files::Reply r) {
+            if (r.error) return;
+            const auto t = files::texts(r.data);
+            std::vector<Share> now;
+            for (size_t i = 0; i + 4 < t.size(); i += 5) now.push_back({t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4]});
+            if (now == shares_) return;
+            const std::string was = shareOf(at_) ? shareOf(at_)->name : "";
+            shares_ = std::move(now);
+            showPlaces();
+            if (!was.empty() && !shareOf(at_)) go(home_, {}, closed_ == was ? trf("{0} is closed.", {files::shown(was)}) : trf("The connection to {0} was lost.", {files::shown(was)}));
+            closed_.clear();
+        });
+    }
+    // Which one, and as whom. `it` with a name: one in the list, only its user and password.
+    // `why`: what was wrong with the last try.
+    void askShare(const Share& it, const std::string& why) {
+        const bool known = !it.name.empty();
+        auto field = [](const char* label, const std::string& text) {
+            auto f = std::make_shared<TextInputWidget>(text);
+            f->setPadding(8);
+            f->setBackgroundColor(ThemeRole::Background);
+            f->setBorderRadius(radius::control);
+            f->setAccessibilityLabel(tr(label));
+            f->setFixedSize(380, 40);
+            return f;
+        };
+        auto computer = field("Computer", it.computer), folder = field("Shared folder", it.folder), user = field("User name", it.user), password = field("Password", "");
+        password->setPasswordMode(true);
+        (!known && it.computer.empty() ? computer : !known && it.folder.empty() ? folder : it.user.empty() && why.empty() ? user : password)->setAutofocus(true);
+        auto done = [this, it, computer, folder, user, password] {
+            Share to = it;
+            if (to.name.empty()) { to.computer = computer->text(); to.folder = folder->text(); }
+            to.user = user->text();
+            if (to.computer.empty()) { (void)XApplication::focusWidget(computer); return; }
+            if (to.folder.empty()) { (void)XApplication::focusWidget(folder); return; }
+            const std::string secret = password->text();
+            dropCard();
+            openShare(to, secret);
+        };
+        for (const auto& f : {computer, folder, user, password}) f->setOnSubmit([done](const std::string&) { XApplication::post(done); });
+        auto go = button("Open", done);
+        go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
+        Widgets in{std::make_shared<TextWidget>(known ? trf("Open {0}", {files::shown(it.name)}) : tr("A folder another computer shares"), textSize(TextRole::Title))};
+        if (!why.empty()) {
+            auto t = label(tr(why), textSize(TextRole::Body), ThemeRole::Danger);
+            t->setWrap(true);
+            in.push_back(t);
+        }
+        const auto add = [&](const char* name, const std::shared_ptr<TextInputWidget>& f) {
+            in.push_back(label(tr(name), textSize(TextRole::Body), ThemeRole::TextSecondary));
+            in.push_back(f);
+        };
+        if (!known) { add("Computer", computer); add("Shared folder", folder); }
+        add("User name", user);
+        add("Password", password);
+        in.push_back(label(tr("Without a user name, it's opened as a guest."), textSize(TextRole::Body), ThemeRole::TextSecondary));
+        in.push_back(buttons({button("Cancel", [this] { dropCard(); }), go}));
+        card(std::move(in), [] {});
+        typing_ = true;
+    }
+    void openShare(const Share& it, const std::string& password) {
+        say(trf("Connecting to {0}…", {files::shown(it.computer)}));
+        files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, password}, [this, it](files::Reply r) {
+            if (r.error) {
+                say(r.text);
+                whenTyped([this, it, why = r.text] { askShare(it, why); });
+                return;
+            }
+            askShares();
+            go(r.text);
+        });
+    }
+    void closeShare(const std::string& path, const std::string& name) {
+        if (path.empty()) return;
+        closed_ = shareOf(path) ? shareOf(path)->name : "";
+        files::call(FilesOpcode::ShareClose, {path}, [this, name](files::Reply r) {
+            say(r.error ? r.text : trf("{0} is closed.", {name}));
+            askShares();
+        });
+    }
+    void placeMenu(size_t i, float x, float y) {
+        if (i >= there_.size() || there_[i].kind != Place::Share) return;
+        const Place p = there_[i];
+        const Share* n = shareNamed(p.dev);
+        if (!n) return;
+        std::vector<MenuItem> m;
+        m.push_back({tr("Open"), [this, p] { goPlace(p); }});
+        if (!p.path.empty()) m.push_back({tr("Close"), [this, p] { closeShare(p.path, p.name); }});
+        m.push_back(MenuItem::sep());
+        m.push_back({tr("Remove from the list"), [this, it = *n] {
+            closed_ = it.name;
+            files::call(FilesOpcode::ShareForget, {it.computer, it.folder}, [this, it](files::Reply r) {
+                say(r.error ? r.text : trf("{0} isn't in the list any more. Nothing in it was changed.", {files::shown(it.name)}));
+                askShares();
+            });
+        }});
+        Menu::showAt(x, y, std::move(m));
+    }
+
     // The stick that's open was taken out. (Both lists may notice.)
     void leaveStick() {
         if (leaving_.empty()) leaving_ = ejected_.empty() ? tr("It was taken out.") : ejected_;
@@ -480,6 +608,7 @@ private:
 
     void askPlaces() {
         askSticks();
+        askShares();
         files::call(FilesOpcode::Places, {}, [this](files::Reply r) {
             if (r.error) return;
             const auto t = files::texts(r.data);
@@ -617,10 +746,10 @@ private:
         if (entries_[i].kind == 2) { say("That isn't a file or a folder that can be opened."); return; }
 
         const std::string path = pathOf(i), name = entries_[i].name;
-        // On a phone or camera: a copy here is opened (and changes to it stay here).
-        if (deviceHere()) {
-            say(trf("Getting {0} from {1}…", {name, std::string(deviceHere()->name_)}));
-            files::call(FilesOpcode::Fetch, {path}, [this, name, device = std::string(deviceHere()->name_)](files::Reply r) {
+        // On a phone, a camera or a share: a copy here is opened (and changes to it stay here).
+        if (const std::string from = deviceOf(at_); !from.empty()) {
+            say(trf("Getting {0} from {1}…", {name, from}));
+            files::call(FilesOpcode::Fetch, {path}, [this, name, device = from](files::Reply r) {
                 const auto got = files::texts(r.data);
                 if (r.error || got.empty()) { say(r.text.empty() ? "It couldn't be got from there." : r.text); return; }
                 openWith(got.front(), name);
@@ -768,25 +897,25 @@ private:
     void trash(const std::vector<size_t>& rows) {
         if (inTrash()) { say("“Empty Trash” deletes what's here for good."); return; }
         if (rows.empty() || !changeable()) return;
-        if (const StickInfo* d = deviceHere()) { deleteFromDevice(pathsOf(rows), d->name_); return; }
+        if (const std::string on = deviceOf(at_); !on.empty()) { deleteFromDevice(pathsOf(rows), on); return; }
         run(FilesVerb::Trash, pathsOf(rows));
     }
-    // A phone or camera has no Trash: said, before.
+    // A phone, a camera or a share has no Trash: said, before.
     void deleteFromDevice(const std::vector<std::string>& paths, const std::string& device) {
         const std::string what = paths.size() == 1 ? "“" + files::shown(paths.front().substr(paths.front().rfind('/') + 1)) + "” is"
                                                    : std::to_string(paths.size()) + " items are";
         Dialog::confirm(trf("Delete from {0}?", {device}), trf("{0} deleted for good: {1} has no Trash. This can't be undone.", {what, device}),
                         "Delete", [this, paths] { run(FilesVerb::Trash, paths); });
     }
-    // The phone or camera this folder is on, if it's on one.
-    [[nodiscard]] const StickInfo* deviceHere() const { return deviceOf(at_); }
-    [[nodiscard]] const StickInfo* deviceOf(const std::string& path) const {
+    // The name of the phone, camera or share that `path` is on; empty: it's on none.
+    [[nodiscard]] std::string deviceOf(const std::string& path) const {
         for (const auto& s : sticks_) {
             const std::string p = s.path_;
             const bool device = s.kind_ == static_cast<uint32_t>(StickKind::Phone) || s.kind_ == static_cast<uint32_t>(StickKind::Camera);
-            if (device && !p.empty() && (path == p || path.starts_with(p + "/"))) return &s;
+            if (device && !p.empty() && (path == p || path.starts_with(p + "/"))) return s.name_;
         }
-        return nullptr;
+        const Share* n = shareOf(path);
+        return n ? files::shown(n->name) : "";
     }
     void putBack(const std::vector<size_t>& rows) {
         if (!rows.empty() && inTrash()) run(FilesVerb::Restore, pathsOf(rows));
@@ -882,9 +1011,10 @@ private:
         }
         const Place to = there_[at];
         if (to.kind == Place::Snapshots) { say("A snapshot can't be changed."); return; }
+        if (to.kind == Place::AddShare) return;
         if (to.path.empty()) { say(trf("Press {0} to open it first.", {to.name})); return; }
         if (to.kind == Place::Trash) {
-            if (what.changeable && deviceOf(what.paths.front())) deleteFromDevice(what.paths, deviceOf(what.paths.front())->name_);
+            if (const std::string on = deviceOf(what.paths.front()); what.changeable && !on.empty()) deleteFromDevice(what.paths, on);
             else if (what.changeable) run(FilesVerb::Trash, what.paths);
             else say("A snapshot can't be changed.");
             return;
@@ -1001,7 +1131,7 @@ private:
         switch (verb_) {
             case FilesVerb::Copy:    return "Copying";
             case FilesVerb::Move:    return "Moving";
-            case FilesVerb::Trash:   return deviceHere() ? "Deleting" : "Moving to the Trash";
+            case FilesVerb::Trash:   return !deviceOf(at_).empty() ? "Deleting" : "Moving to the Trash";
             case FilesVerb::Restore: return "Putting back";
             case FilesVerb::Empty:   return "Emptying the Trash";
             case FilesVerb::Undo:    return "Undoing";
@@ -1162,6 +1292,8 @@ private:
     Dragged dragged_;
     std::vector<Drive> drives_;
     std::vector<StickInfo> sticks_;             // USB sticks and cards, opened or not
+    std::vector<Share> shares_;
+    std::string closed_;                        // the share just closed here (not lost)
     std::string ejected_;                       // what was said about the one just ejected
     std::string leaving_;           // what's said on the way out of a stick
     std::vector<std::string> cut_;
