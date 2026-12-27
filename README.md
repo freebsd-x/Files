@@ -16,6 +16,8 @@ Shows your home folder, `/tmp`, its ZFS snapshots and the drives mounted in
   Ctrl+click, Shift+click or "Select" for several.
 - Keys: arrows, Enter, Space, Ctrl+A, Ctrl+C / X / V / Z, Ctrl+F filter, F2 rename, Delete (to the
   Trash), Ctrl+Shift+N new folder, Backspace up, F5 again, Esc.
+- "Shared folder…" opens folders that other computers share: [how](docs/shared-folders.md)
+  ([한국어](docs/shared-folders.ko.md)).
 - Nothing is overwritten: what's replaced goes to the Trash, and only "Empty
   Trash" deletes.
 

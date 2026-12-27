@@ -652,22 +652,22 @@ private:
         files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, with.text, with.how, with.keychain, it.address}, [this, it, with](files::Reply r) {
             if (r.error == kShareKeychainNew || r.error == kShareKeychainLocked || r.error == kShareKeychainWrong) {
                 say("");
-                whenTyped([this, it, with, e = r.error] { askKeychain(it, with, e); });
+                whenFree([this, it, with, e = r.error] { askKeychain(it, with, e); });
                 return;
             }
             if (r.error == kShareMoved) {
                 say("");
-                whenTyped([this, it, with, at = r.text] { askMoved(it, with, at); });
+                whenFree([this, it, with, at = r.text] { askMoved(it, with, at); });
                 return;
             }
             if (r.error == ENOTSUP) {                   // (what opens them isn't installed)
                 say("");
-                whenTyped([this, it, with] { askHelper(it, with, ""); });
+                whenFree([this, it, with] { askHelper(it, with, ""); });
                 return;
             }
             if (r.error) {
                 say(r.text);
-                whenTyped([this, it, why = r.text] { askShare(it, why); });
+                whenFree([this, it, why = r.text] { askShare(it, why); });
                 return;
             }
             askShares();
@@ -680,16 +680,16 @@ private:
         files::call(FilesOpcode::ShareFolders, {it.computer, it.user, with.text, it.address}, [this, it, with](files::Reply r) {
             if (r.error == ENOTSUP) {
                 say("");
-                whenTyped([this, it, with] { askHelper(it, with, ""); });
+                whenFree([this, it, with] { askHelper(it, with, ""); });
                 return;
             }
             const auto names = files::texts(r.data);
             const std::string why = r.error ? r.text : names.empty() ? "That computer doesn't say which folders it shares. Type the folder's name." : "";
             say(why);
-            if (!why.empty()) { whenTyped([this, it, why] { askShare(it, why); }); return; }
+            if (!why.empty()) { whenFree([this, it, why] { askShare(it, why); }); return; }
             Share at = it;
             if (!r.text.empty()) at.address = r.text;            // (found there: not looked for again)
-            whenTyped([this, at, with, names] { chooseFolder(at, with, names); });
+            whenFree([this, at, with, names] { chooseFolder(at, with, names); });
         });
     }
     void chooseFolder(const Share& it, const Password& with, const std::vector<std::string>& names) {
@@ -713,6 +713,7 @@ private:
         view->setFixedSize(0, 34.0f * textScale() * static_cast<float>(std::min<size_t>(names.size(), 7)));
         card({std::make_shared<TextWidget>(trf("Folders on {0}", {files::shown(it.computer)}), textSize(TextRole::Title)), view,
               buttons({button("Cancel", [this] { dropCard(); })})}, [] {});
+        typing_ = true;                                          // (a copy that ends doesn't take it away)
         XApplication::post([first] { (void)XApplication::focusWidget(first); });
     }
     // A password for a computer that isn't surely the one at that address: asked first.
@@ -727,6 +728,7 @@ private:
         says->setWrap(true);
         card({std::make_shared<TextWidget>(trf("Use the password for {0} there?", {files::shown(it.computer)}), textSize(TextRole::Title)), says,
               buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
+        typing_ = true;
     }
     // What opens them is a package of its own, and a lot for something few need: got when it's
     // wanted. Then the share's opened, if nobody went elsewhere meanwhile.
@@ -743,6 +745,7 @@ private:
         line(tr("Folders shared by Windows computers and network disks are opened with Samba, which isn't part of the desktop. The package is freebsd-x-shares; with what it needs it's about 140 MB."), ThemeRole::TextSecondary);
         in.push_back(buttons({button("Cancel", [this] { dropCard(); }), go}));
         card(std::move(in), [] {});
+        typing_ = true;
     }
     void getHelper(const Share& it, const Password& with, const char* how, const std::string& from) {
         if (std::string_view(how) == "install") say("Installing freebsd-x-shares…");
@@ -1319,9 +1322,16 @@ private:
         if (typing_) after_typing_ = std::move(then);
         else then();
     }
+    // When no question's up at all: what comes of a connection may come late, and takes
+    // nobody's question away.
+    void whenFree(std::function<void()> then) {
+        if (card_) after_card_ = std::move(then);
+        else then();
+    }
     void dropCard() {
         card_esc_ = nullptr;
         typing_ = false;
+        if (after_card_) XApplication::post([this, then = std::exchange(after_card_, nullptr)] { whenFree(then); });
         if (after_typing_) XApplication::post([this, then = std::exchange(after_typing_, nullptr)] { whenTyped(then); });
         if (card_) OverlayManager::instance().dismiss(std::exchange(card_, 0));
         XApplication::requestFrame();
@@ -1549,7 +1559,7 @@ private:
     FilesVerb verb_{FilesVerb::Copy};
     uint64_t card_ = 0;
     bool typing_ = false;                                    // the card up is one a name is typed in
-    std::function<void()> card_esc_, after_typing_, lay_out_;
+    std::function<void()> card_esc_, after_typing_, after_card_, lay_out_;
 
     std::shared_ptr<TextWidget> path_, status_, none_, job_text_;
     std::shared_ptr<ListViewWidget> list_, places_;
