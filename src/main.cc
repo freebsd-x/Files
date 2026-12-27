@@ -61,6 +61,7 @@ public:
     struct Share {
         std::string name, path, computer, folder, user;
         bool        kept = false;   // its password is in the keychain
+        std::string address{};      // where it was found just now (Nearby)
         bool operator==(const Share&) const = default;
     };
 
@@ -536,9 +537,14 @@ private:
         auto keep = std::make_shared<CheckboxWidget>(it.kept);
         keep->setAccessibilityLabel(tr("Remember the password"));
         (!known && it.computer.empty() ? computer : !known && it.folder.empty() ? folder : it.user.empty() && why.empty() ? user : password)->setAutofocus(true);
-        auto done = [this, it, computer, folder, user, password, keep] {
+        auto chosen = std::make_shared<std::pair<std::string, std::string>>(it.computer, it.address);   // (one of those nearby, and where)
+        auto done = [this, it, computer, folder, user, password, keep, chosen] {
             Share to = it;
-            if (to.name.empty()) { to.computer = computer->text(); to.folder = folder->text(); }
+            if (to.name.empty()) {
+                to.computer = computer->text();
+                to.folder = folder->text();
+                to.address = to.computer == chosen->first ? chosen->second : "";
+            }
             to.user = user->text();
             if (to.computer.empty()) { (void)XApplication::focusWidget(computer); return; }
             if (to.folder.empty()) { (void)XApplication::focusWidget(folder); return; }
@@ -557,6 +563,12 @@ private:
             t->setWrap(true);
             in.push_back(t);
         }
+        if (!known && it.computer.empty()) in.push_back(nearby([computer, folder, chosen](const std::string& name, const std::string& address) {
+            *chosen = {name, address};
+            computer->setText(name);
+            (void)XApplication::focusWidget(folder);
+            XApplication::requestFrame();
+        }));
         const auto add = [&](const char* name, const std::shared_ptr<TextInputWidget>& f) {
             in.push_back(label(tr(name), textSize(TextRole::Body), ThemeRole::TextSecondary));
             in.push_back(f);
@@ -573,15 +585,63 @@ private:
         card(std::move(in), [] {});
         typing_ = true;
     }
+    // The computers nearby that share folders, as they answer: looked for once, now, in the two
+    // ways there are. (A computer that answers both is one: by its address.)
+    std::shared_ptr<Widget> nearby(std::function<void(const std::string&, const std::string&)> choose) {
+        auto says = label(tr("Looking for computers nearby…"), textSize(TextRole::Body), ThemeRole::TextSecondary);
+        says->setWrap(true);
+        auto list = std::make_shared<FlexColumn>(Widgets{});
+        list->setGap(2);
+        list->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        auto view = std::make_shared<ScrollViewWidget>(list);
+        view->setVisibility(false);
+        auto all = std::make_shared<FlexColumn>(Widgets{says, view});
+        all->setGap(6);
+        all->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        struct Look { int left = 2; bool wall = false; std::vector<std::string> at; };
+        auto look = std::make_shared<Look>();
+        for (const char* way : {"bonjour", "windows"})
+            files::call(FilesOpcode::Nearby, {way}, [look, choose, says = std::weak_ptr(says), list = std::weak_ptr(list), view = std::weak_ptr(view)](files::Reply r) {
+                const auto s = says.lock();
+                const auto l = list.lock();
+                const auto v = view.lock();
+                if (!s || !l || !v) return;                      // (the card has gone)
+                --look->left;
+                look->wall = look->wall || r.job == 1;
+                const auto t = files::texts(r.data);
+                for (size_t i = 0; !r.error && i + 2 < t.size(); i += 3) {
+                    if (std::find(look->at.begin(), look->at.end(), t[i + 2]) != look->at.end()) continue;
+                    look->at.push_back(t[i + 2]);
+                    auto name = std::make_shared<TextWidget>(fitted(t[i], textSize(TextRole::Body), 390.0f * textScale(), false), textSize(TextRole::Body));
+                    auto b = std::make_shared<ButtonWidget>(name, [choose, computer = t[i + 1], address = t[i + 2]] { choose(computer, address); });
+                    b->setPadding(6);
+                    b->setAccessibilityLabel(t[i]);
+                    l->addChild(b);
+                }
+                const size_t n = look->at.size();
+                v->setVisibility(n > 0);
+                v->setFixedSize(0, 34.0f * textScale() * static_cast<float>(std::min<size_t>(n, 3)));
+                s->setText(tr(n > 0 ? "Nearby" : look->left > 0 ? "Looking for computers nearby…"
+                              : look->wall ? "No computers were found. The firewall is on, and may keep their answers out. You can type the name."
+                                           : "No computers were found. You can type the name."));
+                XApplication::requestFrame();
+            });
+        return all;
+    }
     // How a share is opened: the password typed, to be kept ("keep") or not (""), or the one
     // that is ("kept"); and the keychain's own, if that has to be unlocked first.
     struct Password { std::string text{}, how{}, keychain{}; };
     void openShare(const Share& it, const Password& with) {
         say(trf("Connecting to {0}…", {files::shown(it.computer)}));
-        files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, with.text, with.how, with.keychain}, [this, it, with](files::Reply r) {
+        files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, with.text, with.how, with.keychain, it.address}, [this, it, with](files::Reply r) {
             if (r.error == kShareKeychainNew || r.error == kShareKeychainLocked || r.error == kShareKeychainWrong) {
                 say("");
                 whenTyped([this, it, with, e = r.error] { askKeychain(it, with, e); });
+                return;
+            }
+            if (r.error == kShareMoved) {
+                say("");
+                whenTyped([this, it, with, at = r.text] { askMoved(it, with, at); });
                 return;
             }
             if (r.error == ENOTSUP) {                   // (what opens them isn't installed)
@@ -597,6 +657,20 @@ private:
             askShares();
             go(r.text);
         });
+    }
+    // Its password is kept, but a computer of that name answers from somewhere new. Anybody can
+    // say they're it: asked first.
+    void askMoved(const Share& it, const Password& with, const std::string& address) {
+        auto go = button("Use the Password", [this, it, with, address] {
+            Share to = it;
+            to.address = address;
+            dropCard();
+            openShare(to, with);
+        });
+        auto says = label(trf("It isn't where it was. A computer that says it's {0} answers at {1}. The network may have given it a new address, but another computer could use its name too. Is it the right one?", {files::shown(it.computer), address}), textSize(TextRole::Body), ThemeRole::TextSecondary);
+        says->setWrap(true);
+        card({std::make_shared<TextWidget>(trf("Use the remembered password for {0}?", {files::shown(it.computer)}), textSize(TextRole::Title)), says,
+              buttons({button("Cancel", [this] { dropCard(); }), go})}, [] {});
     }
     // What opens them is a package of its own, and a lot for something few need: got when it's
     // wanted. Then the share's opened, if nobody went elsewhere meanwhile.
