@@ -60,6 +60,7 @@ public:
     // A folder another computer shares: in the list, and open if it has a path.
     struct Share {
         std::string name, path, computer, folder, user;
+        bool        kept = false;   // its password is in the keychain
         bool operator==(const Share&) const = default;
     };
 
@@ -363,7 +364,7 @@ private:
         if (p.kind == Place::Snapshots) goSnapshots();
         else if (p.kind == Place::Stick && p.path.empty()) openStick(p.dev);
         else if (p.kind == Place::AddShare) askShare({}, "");
-        else if (p.kind == Place::Share && p.path.empty()) { if (const Share* n = shareNamed(p.dev)) askShare(*n, ""); }
+        else if (p.kind == Place::Share && p.path.empty()) { if (const Share* n = shareNamed(p.dev)) { if (n->kept) openShare(*n, {.how = "kept"}); else askShare(*n, ""); } }
         else go(p.path);
     }
     // Which of the usual folders there are, from the home folder's list.
@@ -508,7 +509,7 @@ private:
             if (r.error) return;
             const auto t = files::texts(r.data);
             std::vector<Share> now;
-            for (size_t i = 0; i + 4 < t.size(); i += 5) now.push_back({t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4]});
+            for (size_t i = 0; i + 5 < t.size(); i += 6) now.push_back({t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4], t[i + 5] == "1"});
             if (now == shares_) return;
             const std::string was = shareOf(at_) ? shareOf(at_)->name : "";
             shares_ = std::move(now);
@@ -532,16 +533,20 @@ private:
         };
         auto computer = field("Computer", it.computer), folder = field("Shared folder", it.folder), user = field("User name", it.user), password = field("Password", "");
         password->setPasswordMode(true);
+        auto keep = std::make_shared<CheckboxWidget>(it.kept);
+        keep->setAccessibilityLabel(tr("Remember the password"));
         (!known && it.computer.empty() ? computer : !known && it.folder.empty() ? folder : it.user.empty() && why.empty() ? user : password)->setAutofocus(true);
-        auto done = [this, it, computer, folder, user, password] {
+        auto done = [this, it, computer, folder, user, password, keep] {
             Share to = it;
             if (to.name.empty()) { to.computer = computer->text(); to.folder = folder->text(); }
             to.user = user->text();
             if (to.computer.empty()) { (void)XApplication::focusWidget(computer); return; }
             if (to.folder.empty()) { (void)XApplication::focusWidget(folder); return; }
-            const std::string secret = password->text();
+            // (A guest has none.)
+            const Password with{password->text(), keep->checked() && !to.user.empty() ? "keep" : "", {}};
+            to.kept = keep->checked();
             dropCard();
-            openShare(to, secret);
+            openShare(to, with);
         };
         for (const auto& f : {computer, folder, user, password}) f->setOnSubmit([done](const std::string&) { XApplication::post(done); });
         auto go = button("Open", done);
@@ -559,14 +564,26 @@ private:
         if (!known) { add("Computer", computer); add("Shared folder", folder); }
         add("User name", user);
         add("Password", password);
+        auto remember = std::make_shared<FlexRow>(Widgets{keep, std::make_shared<TextWidget>(tr("Remember the password"), textSize(TextRole::Body))});
+        remember->setGap(8);
+        remember->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        in.push_back(remember);
         in.push_back(label(tr("Without a user name, it's opened as a guest."), textSize(TextRole::Body), ThemeRole::TextSecondary));
         in.push_back(buttons({button("Cancel", [this] { dropCard(); }), go}));
         card(std::move(in), [] {});
         typing_ = true;
     }
-    void openShare(const Share& it, const std::string& password) {
+    // How a share is opened: the password typed, to be kept ("keep") or not (""), or the one
+    // that is ("kept"); and the keychain's own, if that has to be unlocked first.
+    struct Password { std::string text{}, how{}, keychain{}; };
+    void openShare(const Share& it, const Password& with) {
         say(trf("Connecting to {0}…", {files::shown(it.computer)}));
-        files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, password}, [this, it](files::Reply r) {
+        files::call(FilesOpcode::ShareOpen, {it.computer, it.folder, it.user, with.text, with.how, with.keychain}, [this, it, with](files::Reply r) {
+            if (r.error == kShareKeychainNew || r.error == kShareKeychainLocked || r.error == kShareKeychainWrong) {
+                say("");
+                whenTyped([this, it, with, e = r.error] { askKeychain(it, with, e); });
+                return;
+            }
             if (r.error) {
                 say(r.text);
                 whenTyped([this, it, why = r.text] { askShare(it, why); });
@@ -575,6 +592,58 @@ private:
             askShares();
             go(r.text);
         });
+    }
+    // The keychain has to be unlocked first; or has no password yet, and gets one.
+    void askKeychain(const Share& it, const Password& with, int why) {
+        const bool fresh = why == kShareKeychainNew;
+        auto field = [](const char* name) {
+            auto f = std::make_shared<TextInputWidget>();
+            f->setPadding(8);
+            f->setBackgroundColor(ThemeRole::Background);
+            f->setBorderRadius(radius::control);
+            f->setAccessibilityLabel(tr(name));
+            f->setFixedSize(380, 40);
+            f->setPasswordMode(true);
+            return f;
+        };
+        auto password = field("The keychain's password"), again = field("Once more");
+        password->setAutofocus(true);
+        auto wrong = label("", textSize(TextRole::Body), ThemeRole::Danger);
+        wrong->setWrap(true);
+        if (why == kShareKeychainWrong) wrong->setText(tr("That isn't the keychain's password."));
+        auto done = [this, it, with, fresh, password, again, wrong] {
+            if (password->text().empty()) { (void)XApplication::focusWidget(password); return; }
+            if (fresh && again->text() != password->text()) {
+                wrong->setText(tr(again->text().empty() ? "Type it once more, so that it's the one you meant." : "The two aren't the same."));
+                (void)XApplication::focusWidget(again);
+                XApplication::requestFrame();
+                return;
+            }
+            Password now = with;
+            now.keychain = password->text();
+            dropCard();
+            openShare(it, now);
+        };
+        for (const auto& f : {password, again}) f->setOnSubmit([done](const std::string&) { XApplication::post(done); });
+        auto go = button(fresh ? "Set It" : "Unlock", done);
+        go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
+        auto what = label(tr(fresh ? "Remembered passwords are kept in the keychain, which has a password of its own. You're asked for it the first time after you log in. If it's forgotten, what's in the keychain is lost."
+                                   : "Its password opens what's remembered, until you log out."), textSize(TextRole::Body), ThemeRole::TextSecondary);
+        what->setWrap(true);
+        Widgets in{std::make_shared<TextWidget>(tr(fresh ? "Choose a password for the keychain" : "The keychain is locked"), textSize(TextRole::Title)), what, wrong};
+        in.push_back(label(tr("The keychain's password"), textSize(TextRole::Body), ThemeRole::TextSecondary));
+        in.push_back(password);
+        if (fresh) {
+            in.push_back(label(tr("Once more"), textSize(TextRole::Body), ThemeRole::TextSecondary));
+            in.push_back(again);
+        }
+        in.push_back(buttons({button("Cancel", [this] { dropCard(); }), button("Go On Without It", [this, it, with] {
+            dropCard();
+            if (with.how == "kept") askShare(it, "");      // (it's typed, this time)
+            else openShare(it, {with.text, "", {}});
+        }), go}));
+        card(std::move(in), [] {});
+        typing_ = true;
     }
     void closeShare(const std::string& path, const std::string& name) {
         if (path.empty()) return;
@@ -593,6 +662,12 @@ private:
         m.push_back({tr("Open"), [this, p] { goPlace(p); }});
         if (!p.path.empty()) m.push_back({tr("Close"), [this, p] { closeShare(p.path, p.name); }});
         m.push_back(MenuItem::sep());
+        if (n->kept) m.push_back({tr("Forget its password"), [this, it = *n] {
+            files::call(FilesOpcode::ShareForget, {it.computer, it.folder, "password"}, [this, it](files::Reply r) {
+                say(r.error ? r.text : trf("The password for {0} is forgotten.", {files::shown(it.name)}));
+                askShares();
+            });
+        }});
         m.push_back({tr("Remove from the list"), [this, it = *n] {
             closed_ = it.name;
             files::call(FilesOpcode::ShareForget, {it.computer, it.folder}, [this, it](files::Reply r) {
