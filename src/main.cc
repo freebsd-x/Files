@@ -23,6 +23,7 @@
 #include <ctime>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <sys/param.h>
 #include <sys/mount.h>
@@ -459,9 +460,12 @@ private:
     void eject(const std::string& dev, const std::string& name) {
         if (dev.empty()) return;
         say(trf("Ejecting {0}…", {name}));
+        ++ejecting_;
         askStick(StickOpcode::Eject, dev, [this, path = at_](const StickReply& r) {
-            const StickInfo* here = stickHere();
-            if (r.ok_ && here && at_ == path) go(home_, {}, r.text_);
+            --ejecting_;
+            const bool left = std::exchange(left_, false);      // (the lists knew before this answer came)
+            if (r.ok_ && (left || stickHere()) && at_ == path) go(home_, {}, r.text_);
+            else if (left) leaveStick();
             else say(r.text_);
             ejected_ = r.ok_ ? r.text_ : "";
             askPlaces();
@@ -845,8 +849,10 @@ private:
         Menu::showAt(x, y, std::move(m));
     }
 
-    // The stick that's open was taken out. (Both lists may notice.)
+    // The stick that's open was taken out. (Both lists may notice.) While one is being
+    // ejected the answer to that says why it's gone.
     void leaveStick() {
+        if (ejecting_ > 0) { left_ = true; return; }
         if (leaving_.empty()) leaving_ = ejected_.empty() ? tr("It was taken out.") : ejected_;
         ejected_.clear();
         go(home_, {}, leaving_);
@@ -871,7 +877,7 @@ private:
             drives_ = std::move(now);
             showPlaces();
             if (lost && stick) leaveStick();
-            else if (lost && leaving_.empty()) go(home_, {}, "That drive isn't there any more.");
+            else if (lost && leaving_.empty() && !left_) go(home_, {}, "That drive isn't there any more.");
         });
     }
 
@@ -1549,6 +1555,8 @@ private:
     std::string closed_;                        // the share just closed here (not lost)
     std::string ejected_;                       // what was said about the one just ejected
     std::string leaving_;           // what's said on the way out of a stick
+    int ejecting_ = 0;              // asked for, not answered yet
+    bool left_ = false;             // the stick that's open went meanwhile
     std::vector<std::string> cut_;
     uint32_t asked_ = 0;
     std::chrono::steady_clock::time_point asked_places_{}, job_since_{};
