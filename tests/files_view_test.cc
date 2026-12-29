@@ -1,4 +1,5 @@
 #include "../src/files_view.h"
+#include "../src/spoken.h"
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <vector>
@@ -85,4 +86,36 @@ TEST(FilesView, PathsAsTheyreTyped) {
     EXPECT_EQ("/home/a/Music/...", typed("..."));
     EXPECT_EQ("", typed("  "));
     EXPECT_EQ("", typed(""));
+}
+
+TEST(FilesView, SizesRoundedToTheNextUnit) {
+    EXPECT_EQ("0 bytes", files::size(0));
+    EXPECT_EQ("1 byte", files::size(1));
+    EXPECT_EQ("999 bytes", files::size(999));
+    EXPECT_EQ("1.0 KB", files::size(1000));
+    EXPECT_EQ("100 KB", files::size(99960));
+    EXPECT_EQ("999 KB", files::size(999400));
+    EXPECT_EQ("1.0 MB", files::size(999950));
+    EXPECT_EQ("2000 TB", files::size(2000000000000000));
+}
+
+// What the desktop says of a job, in another language, whatever is in it.
+TEST(FilesView, SentencesInTheDesktopsLanguage) {
+    auto ko = [](std::string_view s) -> std::string {
+        if (s == "{0} items moved.") return "항목 {0}개를 옮겼습니다.";
+        if (s == "{0} items couldn't be copied. “{1}”:") return "“{1}” 등 항목 {0}개를 복사하지 못했습니다.";
+        if (s == "“{0}” couldn't be moved.") return "“{0}”을(를) 옮기지 못했습니다.";
+        if (s == "There isn't enough room.") return "공간이 부족합니다.";
+        if (s == "Stopped.") return "중지했습니다.";
+        if (s == "{0} bytes") return "{0}바이트";
+        return std::string(s);
+    };
+    EXPECT_EQ("항목 3개를 옮겼습니다.", spoken("3 items moved.", ko));
+    EXPECT_EQ("항목 3개를 옮겼습니다. “a. b”을(를) 옮기지 못했습니다. 공간이 부족합니다.", spoken("3 items moved. “a. b” couldn't be moved. There isn't enough room.", ko));
+    EXPECT_EQ("“{0} x” 등 항목 12개를 복사하지 못했습니다. 공간이 부족합니다.", spoken("12 items couldn't be copied. “{0} x”: There isn't enough room.", ko));
+    EXPECT_EQ("항목 2개를 옮겼습니다. 중지했습니다.", spoken("2 items moved. Stopped.", ko));
+    EXPECT_EQ("12바이트", spoken("12 bytes", ko));
+    EXPECT_EQ("Something else.", spoken("Something else.", ko));
+    EXPECT_EQ("some items moved.", spoken("some items moved.", ko));
+    EXPECT_EQ("", spoken("", ko));
 }

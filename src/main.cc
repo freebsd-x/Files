@@ -1,5 +1,6 @@
 #include "desktop.h"
 #include "files_view.h"
+#include "spoken.h"
 #include "open_with.h"
 #include "xkit/translator.h"
 #include "xkit/app_settings.h"
@@ -43,6 +44,9 @@ std::string parentOf(const std::string& path) {
     return at == 0 || at == std::string::npos ? "/" : path.substr(0, at);
 }
 std::string lastOf(const std::string& path) { return path.substr(path.rfind('/') + 1); }
+// What the desktop says, and a size, in the desktop's language.
+std::string inWords(std::string_view s) { return files::spoken(s, [](std::string_view t) { return tr(t); }); }
+std::string sizeText(uint64_t bytes) { return inWords(files::size(bytes)); }
 std::string items(size_t n) { return trf(n == 1 ? "{0} item" : "{0} items", {std::to_string(n)}); }
 
 // The window: one folder, the list of snapshots, or the Trash.
@@ -277,7 +281,7 @@ private:
         if (lay_out_) lay_out_();
     }
     void say(const std::string& s) {
-        said_ = tr(s);   // (in the desktop's language: words joined with a name come translated)
+        said_ = inWords(s);   // (words joined with a name here come translated)
         status_->setText(fitted(said_, 12.0f, wide() - 300.0f * textScale()));
         XApplication::requestFrame();
     }
@@ -331,7 +335,7 @@ private:
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
         if (const StickInfo* s = stickHere()) {
             const std::string dev = s->dev_, name = s->name_;
-            if (s->free_) w.push_back(label(trf("{0} free", {files::size(s->free_)}), textSize(TextRole::Body), ThemeRole::TextSecondary));   // (a phone's isn't known here)
+            if (s->free_) w.push_back(label(trf("{0} free", {sizeText(s->free_)}), textSize(TextRole::Body), ThemeRole::TextSecondary));   // (a phone's isn't known here)
             w.push_back(button(ICON_EJECT "  " + tr("Eject"), [this, dev, name] { eject(dev, name); }));
         }
         for (auto& c : w) header_->addChild(c);
@@ -936,8 +940,9 @@ private:
             if (r.error) {
                 if (way == Way::Typed && r.error == ENOTDIR && path != "/") { go(parentOf(path), lastOf(path), {}, way); return; }
                 if (way == Way::Typed) (void)XApplication::focusWidget(path_);   // (to be put right)
+                const char* none = way == Way::Typed && r.error == ENOENT ? "There's no folder or file at that path." : nullptr;
                 if (auto& gone = way == Way::Back ? back_ : forward_; (way == Way::Back || way == Way::Forward) && !gone.empty()) { gone.pop_back(); showAlong(); }   // (the next time: the one before it)
-                say(r.error == EACCES ? "Files can look in your home folder, /tmp, snapshots and drives." : r.text);
+                say(r.error == EACCES ? "Files can look in your home folder, /tmp, snapshots and drives." : none ? none : r.text);
                 return;
             }
             const bool same = path == at_;
@@ -988,7 +993,7 @@ private:
         for (size_t i = 0; i < entries_.size(); ++i) {
             const Entry& e = entries_[i];
             ListRow r{files::shown(e.name), e.folder() || snapshotList() ? ListRow::Icon::Folder : ListRow::Icon::File, {}, false};
-            if (!snapshotList()) r.cells = {e.kind == 0 ? files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size))) : "", files::date(e.mtime)};
+            if (!snapshotList()) r.cells = {e.kind == 0 ? sizeText(static_cast<uint64_t>(std::max<int64_t>(0, e.size))) : "", files::date(e.mtime)};
             if (inTrash() && !e.origin.empty()) r.detail = trf("from {0}", {files::shown(tilde(parentOf(e.origin)))});
             r.dim = std::find(cut_.begin(), cut_.end(), pathOf(i)) != cut_.end();
             if (!current.empty() && e.name == current) at = i;
@@ -1464,7 +1469,7 @@ private:
                 if (std::chrono::steady_clock::now() - job_since_ > std::chrono::milliseconds(300)) visible(job_row_, true);
                 std::string s = tr(doing()) + " “" + files::shown(std::string(e.text_)).substr(0, 120) + "”";
                 if (e.items_ > 1) s += "  ·  " + trf("{0} of {1}", {std::to_string(e.item_), std::to_string(e.items_)});
-                if (e.total_) s += "  ·  " + trf("{0} of {1}", {files::size(e.bytes_), files::size(e.total_)});
+                if (e.total_) s += "  ·  " + trf("{0} of {1}", {sizeText(e.bytes_), sizeText(e.total_)});
                 job_text_->setText(s);
                 job_bar_->setValue(e.total_ ? static_cast<float>(static_cast<double>(e.bytes_) / static_cast<double>(e.total_))
                                             : e.items_ ? static_cast<float>(e.item_) / static_cast<float>(e.items_) : 0.0f);
@@ -1480,7 +1485,7 @@ private:
                 list_->pickNone();
                 reload({}, e.text_);
                 if (verb_ == FilesVerb::Unpack && (e.error_ == ENEEDAUTH || e.error_ == EAUTH)) whenTyped([this, again = e.error_ == EAUTH] { askPassword(again); });
-                else if (e.failed_) whenTyped([this, e] { Dialog::alert(tr(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done"), tr(e.text_)); });
+                else if (e.failed_) whenTyped([this, e] { Dialog::alert(tr(verb_ == FilesVerb::Undo ? "Not everything could be undone" : "Not everything could be done"), inWords(e.text_)); });
                 break;
         }
         XApplication::requestFrame();

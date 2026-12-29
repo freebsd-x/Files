@@ -7,6 +7,7 @@
 #include "desktop.h"
 #include "desktop_grid.h"
 #include "open_with.h"
+#include "spoken.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
 #include "xkit/element.h"
@@ -42,6 +43,9 @@ namespace {
 
 using Widgets = std::vector<std::shared_ptr<Widget>>;
 using Clock = std::chrono::steady_clock;
+
+// What the desktop says, in its language.
+std::string inWords(std::string_view s) { return files::spoken(s, [](std::string_view t) { return fbx::xkit::tr(t); }); }
 
 // ── The pointer, all of it ───────────────────────────────────────────────────
 
@@ -577,7 +581,7 @@ private:
         std::vector<std::string> paths;
         for (size_t i : rows) paths.push_back(pathOf(i));
         files::call(FilesOpcode::Hold, FilesJob{verb}, paths, [this, verb, paths, n = rows.size()](files::Reply r) {
-            if (r.error) { Toast::show(r.text); return; }
+            if (r.error) { Toast::show(inWords(r.text)); return; }
             cut_ = verb == FilesVerb::Move ? paths : std::vector<std::string>{};
             place();
             const std::string what = n == 1 ? "“" + files::shown(lastOf(paths[0])) + "”" : std::to_string(n) + " items";
@@ -604,7 +608,7 @@ private:
     void make(bool folder, desk::Cell at) {
         const std::string name = folder ? fbx::xkit::tr("New folder") : fbx::xkit::tr("New Text Document") + ".txt";
         files::call(folder ? FilesOpcode::NewFolder : FilesOpcode::NewFile, {dir_, name}, [this, at](files::Reply r) {
-            if (r.error) { Toast::show(r.text); return; }
+            if (r.error) { Toast::show(inWords(r.text)); return; }
             const bool taken = std::any_of(kept_.begin(), kept_.end(), [&](const auto& k) { return k.second == at; }) ||
                                std::find(cells_.begin(), cells_.end(), at) != cells_.end();
             if (!taken) { kept_[r.text] = at; keep(); }
@@ -619,7 +623,7 @@ private:
         verb_ = verb;
         files::call(FilesOpcode::Start, FilesJob{verb}, with, [this](files::Reply r) {
             starting_ = false;
-            if (r.error) { Toast::show(r.text); return; }
+            if (r.error) { Toast::show(inWords(r.text)); return; }
             job_ = r.job;
         });
     }
@@ -631,7 +635,7 @@ private:
         dropCard();
         if (verb_ == FilesVerb::Move) cut_.clear();
         can_undo_ = e.folder_ != 0;
-        if (e.text_[0]) Toast::show(e.text_);
+        if (e.text_[0]) Toast::show(inWords(e.text_));
         again();
     }
     void question(const FilesEvent& e) {
@@ -670,7 +674,7 @@ private:
             dropCard();
             if (s == was) return;
             files::call(FilesOpcode::Rename, {path, s}, [this, s, was, cell](files::Reply r) {
-                if (r.error) { Toast::show(r.text); return; }
+                if (r.error) { Toast::show(inWords(r.text)); return; }
                 kept_.erase(was);
                 kept_[s] = cell;                              // (it stays where it was)
                 keep();
@@ -703,7 +707,7 @@ private:
         type = fbx::xkit::tr(type);
         if (const std::string end = desk::ending(e.name); !end.empty() && !e.folder()) type += " (." + end + ")";
         Widgets in{std::make_shared<TextWidget>(files::shown(e.name), textSize(TextRole::Title)), line("Type", type), line("Location", "~/Desktop")};
-        if (!e.folder()) in.push_back(line("Size", files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size)))));
+        if (!e.folder()) in.push_back(line("Size", inWords(files::size(static_cast<uint64_t>(std::max<int64_t>(0, e.size))))));
         in.push_back(line("Modified", files::date(e.mtime)));
         in.push_back(buttons({button("Close", [this] { dropCard(); })}));
         const desk::Box b = grid_.boxOf(cells_[i]);
