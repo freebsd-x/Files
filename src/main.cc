@@ -371,7 +371,7 @@ private:
             for (const auto& p : there_) {
                 const bool own = p.kind == Place::Stick || p.kind == Place::Share;       // (a name of its own; it may be closed)
                 ListRow row{.text = own ? p.name : tr(p.name), .icon = kIcons[p.kind], .dim = own && p.path.empty(), .menu = own};
-                if (p.kind == Place::Stick && !p.type.empty()) row.detail = format_disk::typeWord(p.type);
+                if (p.kind == Place::Stick && !p.type.empty() && p.type != "unknown") row.detail = format_disk::typeWord(p.type);
                 if (p.kind == Place::Stick || (p.kind == Place::Share && !p.path.empty())) row.button = ICON_EJECT;
                 rows.push_back(std::move(row));
             }
@@ -1697,7 +1697,7 @@ private:
         std::chrono::steady_clock::time_point when{};
     };
     static constexpr const char* kUsual[] = {"Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"};
-    static constexpr float kSide = 210.0f;
+    static constexpr float kSide = 264.0f;
 
     std::string home_, home_in_, snapshots_, at_, counted_;
     std::vector<Entry> all_, entries_;          // the folder; what's shown of it, in its order
