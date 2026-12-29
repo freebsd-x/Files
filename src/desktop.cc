@@ -193,7 +193,7 @@ public:
     }
 
 private:
-    static constexpr float kTaskbar = 72.0f;          // (the compositor's kDockHeight)
+    static constexpr float kTaskbar = 56.0f;          // (the compositor's kDockHeight)
     struct Picture {
         int64_t mtime = 0;
         std::vector<uint8_t> pixels;
@@ -601,6 +601,22 @@ private:
         for (size_t i : rows) paths.push_back(pathOf(i));
         if (!paths.empty()) run(FilesVerb::Trash, paths);
     }
+    // Shift+Delete: gone for good, after it's asked.
+    void eraseForGood() {
+        std::vector<std::string> paths;
+        for (size_t i : picked()) paths.push_back(pathOf(i));
+        if (paths.empty()) return;
+        const bool one = paths.size() == 1;
+        const std::string what = one ? files::shown(paths.front().substr(paths.front().rfind('/') + 1)) : std::to_string(paths.size());
+        auto says = std::make_shared<TextWidget>(fbx::xkit::trf(one ? "“{0}” is deleted for good, not moved to the Trash. This can't be undone."
+                                                                    : "{0} items are deleted for good, not moved to the Trash. This can't be undone.", {what}),
+                                                 textSize(TextRole::Body));
+        says->setWrap(true);
+        Widgets in{std::make_shared<TextWidget>(fbx::xkit::tr(one ? "Delete it for good?" : "Delete them for good?"), textSize(TextRole::Title)), says};
+        in.push_back(buttons({button("Cancel", [this] { dropCard(); }),
+                              button("Delete", [this, paths] { dropCard(); run(FilesVerb::Erase, paths); })}));
+        card(std::move(in), std::nullopt, [] {});
+    }
     void undo() { run(FilesVerb::Undo, {}); }
 
     // New folder, New text document: where the menu was asked for, then named.
@@ -843,7 +859,7 @@ private:
             case 28: case 96: if (const auto p = picked(); p.size() == 1) open(p[0]); else for (size_t i : p) open(i); return true;
             case 60: if (const auto p = picked(); p.size() == 1) rename(p[0]); return true;    // F2
             case 63: again(); return true;                                                     // F5
-            case 111: trash(); return true;                                                    // Delete
+            case 111: if (shift) eraseForGood(); else trash(); return true;                    // Delete, Shift+Delete
             case 1: pickNone(); return true;                                                   // Esc
             case 127: case 68: {                                                               // Menu, Shift+F10
                 if (k == 68 && !shift) return false;

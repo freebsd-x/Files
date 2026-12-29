@@ -1304,11 +1304,29 @@ private:
         if (const std::string on = deviceOf(at_); !on.empty()) { deleteFromDevice(pathsOf(rows), on); return; }
         run(FilesVerb::Trash, pathsOf(rows));
     }
+    // Shift+Delete: gone for good, after it's asked (in the Trash: from there).
+    void eraseForGood(const std::vector<size_t>& rows) {
+        if (rows.empty() || snapshotList() || inSnapshot()) return;
+        const auto paths = pathsOf(rows);
+        const bool one = paths.size() == 1;
+        const std::string what = one ? files::shown(paths.front().substr(paths.front().rfind('/') + 1)) : std::to_string(paths.size());
+        if (!inTrash() && !changeable()) return;
+        if (const std::string on = inTrash() ? "" : deviceOf(at_); !on.empty()) { deleteFromDevice(paths, on); return; }
+        const char* says = inTrash() ? (one ? "“{0}” is deleted from the Trash for good. This can't be undone."
+                                            : "{0} items are deleted from the Trash for good. This can't be undone.")
+                                     : (one ? "“{0}” is deleted for good, not moved to the Trash. This can't be undone."
+                                            : "{0} items are deleted for good, not moved to the Trash. This can't be undone.");
+        Dialog::confirm(tr(one ? "Delete it for good?" : "Delete them for good?"), trf(says, {what}), "Delete",
+                        [this, paths, verb = inTrash() ? FilesVerb::Empty : FilesVerb::Erase] { run(verb, paths); });
+    }
     // A phone, a camera or a share has no Trash: said, before.
     void deleteFromDevice(const std::vector<std::string>& paths, const std::string& device) {
-        const std::string what = paths.size() == 1 ? "“" + files::shown(paths.front().substr(paths.front().rfind('/') + 1)) + "” is"
-                                                   : std::to_string(paths.size()) + " items are";
-        Dialog::confirm(trf("Delete from {0}?", {device}), trf("{0} deleted for good: {1} has no Trash. This can't be undone.", {what, device}),
+        // (Whole sentences, one for each count: a translation can't take "is" and "items are" in.)
+        const bool one = paths.size() == 1;
+        const std::string what = one ? files::shown(paths.front().substr(paths.front().rfind('/') + 1)) : std::to_string(paths.size());
+        Dialog::confirm(trf("Delete from {0}?", {device}),
+                        trf(one ? "“{0}” is deleted for good: {1} has no Trash. This can't be undone."
+                                : "{0} items are deleted for good: {1} has no Trash. This can't be undone.", {what, device}),
                         "Delete", [this, paths] { run(FilesVerb::Trash, paths); });
     }
     // The name of the phone, camera or share that `path` is on; empty: it's on none.
@@ -1548,6 +1566,7 @@ private:
             case FilesVerb::Undo:    return "Undoing";
             case FilesVerb::Pack:    return "Packing";
             case FilesVerb::Unpack:  return "Extracting";
+            case FilesVerb::Erase:   return "Deleting";
         }
         return "";
     }
@@ -1679,7 +1698,7 @@ private:
             case 14:  up(); return true;                                       // Backspace
             case 60:  if (const auto m = meant(none); m.size() == 1) rename(m[0]); return true;   // F2
             case 63:  reload(); return true;                                   // F5
-            case 111: trash(meant(none)); return true;                         // Delete
+            case 111: if (shift) eraseForGood(meant(none)); else trash(meant(none)); return true;   // Delete, Shift+Delete
             // (Nothing has the keyboard: the list gets it. The filter came first, and took
             // the arrows and Enter.)
             default:  if (!focused) (void)XApplication::focusWidget(list_); return false;
