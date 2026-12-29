@@ -8,6 +8,7 @@
 #include "xkit/widget.h"
 #include "xkit/application.h"
 #include "xkit/files_client.h"
+#include "xkit/format_disk.h"
 #include "xkit/clipboard.h"
 #include "xkit/dialog.h"
 #include "xkit/list_view.h"
@@ -22,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -60,6 +62,7 @@ public:
         enum Kind { Home, Folder, Trash, Snapshots, Drive, Stick, Share, AddShare } kind;
         std::string name, path;
         std::string dev{};          // a stick's: path is empty until it's opened
+        std::string type{};         // and what it's formatted as (file_systems.h); a phone's: empty
         bool operator==(const Place&) const = default;
     };
 
@@ -225,7 +228,7 @@ public:
         XApplication::setOnOpen([this](const std::string& path) { if (path.starts_with('/')) go(path); });
         bus.OnBroadcast([this](const XBusMessage& m) {
             if (std::strncmp(m.service_name_, "com.freebsdx.Sticks", sizeof(m.service_name_)) == 0) {
-                if (m.opcode_ == static_cast<uint32_t>(StickOpcode::Changed)) askPlaces();
+                if (m.opcode_ == static_cast<uint32_t>(StickOpcode::Changed)) { askPlaces(); format_disk::changed(); }
                 return;
             }
             if (std::strncmp(m.service_name_, "com.freebsdx.Files", sizeof(m.service_name_)) != 0 ||
@@ -337,6 +340,7 @@ private:
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
         if (const StickInfo* s = stickHere()) {
             const std::string dev = s->dev_, name = s->name_;
+            if (const std::string type = typeOf(*s); !type.empty()) w.push_back(label(format_disk::typeWord(type), textSize(TextRole::Body), ThemeRole::TextSecondary));
             if (s->free_) w.push_back(label(trf("{0} free", {sizeText(s->free_)}), textSize(TextRole::Body), ThemeRole::TextSecondary));   // (a phone's isn't known here)
             w.push_back(button(ICON_EJECT "  " + tr("Eject"), [this, dev, name] { eject(dev, name); }));
         }
@@ -351,7 +355,7 @@ private:
         for (const auto& u : usual_) now.push_back({Place::Folder, u, home_ + "/" + u});
         now.push_back({Place::Trash, "Trash", kTrash});
         now.push_back({Place::Snapshots, "Snapshots", snapshots_});
-        for (const auto& s : sticks_) now.push_back({Place::Stick, files::shown(s.name_), s.path_, s.dev_});
+        for (const auto& s : sticks_) now.push_back({Place::Stick, files::shown(s.name_), s.path_, s.dev_, typeOf(s)});
         for (const auto& d : drives_)
             if (std::none_of(sticks_.begin(), sticks_.end(), [&](const StickInfo& s) { return d.path == s.path_; }))
                 now.push_back({Place::Drive, trf("Drive {0}", {files::shown(d.name)}), d.path});
@@ -366,7 +370,8 @@ private:
             std::vector<ListRow> rows;
             for (const auto& p : there_) {
                 const bool own = p.kind == Place::Stick || p.kind == Place::Share;       // (a name of its own; it may be closed)
-                ListRow row{.text = own ? p.name : tr(p.name), .icon = kIcons[p.kind], .dim = own && p.path.empty(), .menu = p.kind == Place::Share};
+                ListRow row{.text = own ? p.name : tr(p.name), .icon = kIcons[p.kind], .dim = own && p.path.empty(), .menu = own};
+                if (p.kind == Place::Stick && !p.type.empty()) row.detail = format_disk::typeWord(p.type);
                 if (p.kind == Place::Stick || (p.kind == Place::Share && !p.path.empty())) row.button = ICON_EJECT;
                 rows.push_back(std::move(row));
             }
@@ -490,28 +495,49 @@ private:
             askPlaces();
         });
     }
+    // What it's formatted as; empty for a phone or a camera, which has no such thing.
+    [[nodiscard]] std::string typeOf(const StickInfo& s) const {
+        if (s.kind_ != static_cast<uint32_t>(StickKind::Stick) && s.kind_ != static_cast<uint32_t>(StickKind::Card)) return {};
+        const auto it = stick_types_.find(s.dev_);
+        return it == stick_types_.end() || it->second.empty() ? "unknown" : it->second;
+    }
+    void formatStick(const std::string& dev) {
+        whenFree([this, dev] {
+            format_disk::ask(dev, [this](const std::string& s) {
+                if (stickHere()) ejected_ = s;                 // (it's closed first: that's why, not "taken out")
+                say(s);
+            }, [this, dev](bool ok) {
+                ejected_.clear();
+                askPlaces();
+                if (ok) openStick(dev);
+            });
+        });
+    }
     // The stick the folder shown is on.
     [[nodiscard]] const StickInfo* stickHere() const {
         for (const auto& s : sticks_) if (const std::string p = s.path_; !p.empty() && (at_ == p || at_.starts_with(p + "/"))) return &s;
         return nullptr;
     }
-    void askSticks(uint32_t at = 0, std::vector<StickInfo> so_far = {}) {
+    void askSticks(uint32_t at = 0, std::vector<StickInfo> so_far = {}, std::map<std::string, std::string> types = {}) {
         auto* bus = XApplication::getBus();
         if (!bus) return;
         bus->Call("com.freebsdx.Sticks", static_cast<uint32_t>(StickOpcode::List), {reinterpret_cast<const uint8_t*>(&at), sizeof(at)},
-                  [this, at, so_far = std::move(so_far)](const XBusMessage& m) mutable {
+                  [this, at, so_far = std::move(so_far), types = std::move(types)](const XBusMessage& m) mutable {
             StickPage p{};
             std::memcpy(&p, m.payload_, sizeof(p));
             if (at < p.count_) {
                 p.stick_.dev_[sizeof(p.stick_.dev_) - 1] = p.stick_.name_[sizeof(p.stick_.name_) - 1] = p.stick_.path_[sizeof(p.stick_.path_) - 1] = '\0';
+                p.type_[sizeof(p.type_) - 1] = '\0';
                 so_far.push_back(p.stick_);
-                if (at + 1 < p.count_ && at < 31) { askSticks(at + 1, std::move(so_far)); return; }
+                types[p.stick_.dev_] = p.type_;
+                if (at + 1 < p.count_ && at < 31) { askSticks(at + 1, std::move(so_far), std::move(types)); return; }
             }
             const bool same = std::equal(so_far.begin(), so_far.end(), sticks_.begin(), sticks_.end(),
                                          [](const StickInfo& a, const StickInfo& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; });
-            if (same) return;
+            if (same && types == stick_types_) return;
             const bool was = stickHere();
             sticks_ = std::move(so_far);
+            stick_types_ = std::move(types);
             if (was && !stickHere()) leaveStick();
             else if (was || stickHere()) showHeader();           // (started in one: its Eject, once it's known)
             else showPlaces();
@@ -852,8 +878,20 @@ private:
         });
     }
     void placeMenu(size_t i, float x, float y) {
-        if (i >= there_.size() || there_[i].kind != Place::Share) return;
+        if (i >= there_.size()) return;
         const Place p = there_[i];
+        if (p.kind == Place::Stick) {
+            std::vector<MenuItem> m;
+            m.push_back({tr("Open"), [this, p] { goPlace(p); }});
+            m.push_back({tr("Eject"), [this, p] { eject(p.dev, p.name); }});
+            if (!p.type.empty()) {                             // (not a phone or a camera)
+                m.push_back(MenuItem::sep());
+                m.push_back({tr("Format…"), [this, p] { formatStick(p.dev); }});
+            }
+            Menu::showAt(x, y, std::move(m));
+            return;
+        }
+        if (p.kind != Place::Share) return;
         const Share* n = shareNamed(p.dev);
         if (!n) return;
         std::vector<MenuItem> m;
@@ -1591,7 +1629,7 @@ private:
             if (!o.interactive) continue;
             if (k != 1) return false;                                          // Esc
             if (card_) { const auto f = std::move(card_esc_); dropCard(); if (f) f(); }
-            else if (!over.overlays().back().modal) over.dismissTop();
+            else if (!over.overlays().back().modal || over.overlays().back().escapes) over.dismissTop();
             return true;
         }
         const bool shift = e.modifiers_ & 1u, ctrl = e.modifiers_ & 2u, alt = e.modifiers_ & 4u;
@@ -1673,6 +1711,7 @@ private:
     Dragged dragged_;
     std::vector<Drive> drives_;
     std::vector<StickInfo> sticks_;             // USB sticks and cards, opened or not
+    std::map<std::string, std::string> stick_types_;   // and what each is formatted as, by its dev_
     std::vector<Share> shares_;
     std::string closed_;                        // the share just closed here (not lost)
     std::string ejected_;                       // what was said about the one just ejected
