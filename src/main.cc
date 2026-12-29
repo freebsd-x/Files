@@ -33,6 +33,7 @@
 #include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include "shared/personal_data.h"
 #include "shared/icons.h"
 
 using namespace fbx::xkit;
@@ -1584,7 +1585,7 @@ private:
             case FilesEventKind::Progress: {
                 // (What's over in a blink doesn't flash a bar.)
                 if (std::chrono::steady_clock::now() - job_since_ > std::chrono::milliseconds(300)) visible(job_row_, true);
-                std::string s = tr(doing()) + " “" + files::shown(std::string(e.text_)).substr(0, 120) + "”";
+                std::string s = tr(doing()) + " “" + fbx::shared::personal::cut(files::shown(std::string(e.text_)), 120) + "”";
                 if (e.items_ > 1) s += "  ·  " + trf("{0} of {1}", {std::to_string(e.item_), std::to_string(e.items_)});
                 if (e.total_) s += "  ·  " + trf("{0} of {1}", {sizeText(e.bytes_), sizeText(e.total_)});
                 job_text_->setText(s);
