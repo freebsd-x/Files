@@ -238,6 +238,7 @@ public:
         XApplication::setOnShortcut([this](const InputMessage& e) { return key(e); });
         XApplication::setOnFrame([this] {                   // a drive plugged in, or gone
             fitColumns();
+            keepUp();
             const auto now = std::chrono::steady_clock::now();
             if (now - asked_places_ < std::chrono::seconds(3)) return;
             asked_places_ = now;
@@ -992,6 +993,37 @@ private:
     }
     void reload(const std::string& show = {}, const std::string& note = {}) { go(at_, show, note); }
 
+    // The folder shown, looked at now and then: what other programs and computers put in it or
+    // take out is seen without F5. Not a phone's (it's slow, and busy then), and one that takes
+    // long to read less often.
+    void keepUp() {
+        using namespace std::chrono_literals;
+        const auto now = std::chrono::steady_clock::now();
+        if (looking_ || !been_ || now - looked_ < look_wait_ || inUse() || snapshotList()) return;
+        if (const auto* s = stickHere(); s && s->kind_ != static_cast<uint32_t>(StickKind::Stick) && s->kind_ != static_cast<uint32_t>(StickKind::Card)) return;
+        looking_ = true;
+        looked_ = now;
+        auto got = [this, n = asked_, path = at_, now](files::Reply r) {
+            looking_ = false;
+            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - now);
+            look_wait_ = std::clamp<std::chrono::milliseconds>(took * 20, path.starts_with("/network/") ? 5000ms : 2000ms, 60000ms);
+            if (r.error || n != asked_ || path != at_ || inUse()) return;     // (the next time)
+            auto all = files::entries(r.data);
+            if (std::equal(all.begin(), all.end(), all_.begin(), all_.end(), [](const Entry& a, const Entry& b) {
+                    return a.name == b.name && a.size == b.size && a.mtime == b.mtime && a.kind == b.kind && a.origin == b.origin; })) return;
+            const std::string said = said_ == inWords(counted_) ? "" : said_;  // (a message stays)
+            all_ = std::move(all);
+            again(true);
+            say(said.empty() ? counted_ : said);
+        };
+        if (at_ == kTrash) files::call(FilesOpcode::ListTrash, {}, got);
+        else files::call(FilesOpcode::List, FilesList{hidden_ ? 1u : 0u}, {at_}, got);
+    }
+    // Something's being done with the rows as they are.
+    [[nodiscard]] bool inUse() const {
+        return job_ || card_ || XApplication::getPointerCapture() || !OverlayManager::instance().empty();
+    }
+
     // Of all there is, what the filter lets through, as it's sorted.
     void arrange() {
         entries_.clear();
@@ -999,17 +1031,17 @@ private:
         std::stable_sort(entries_.begin(), entries_.end(), [s = snapshotList() ? files::Sort{} : sort()](const Entry& a, const Entry& b) { return files::before(a, b, s); });
     }
     // The same folder, sorted or filtered otherwise: what's picked and still in sight stays so.
-    void again() {
+    void again(bool same = false) {
         std::vector<std::string> picked = pathsOf(list_->pickedRows());
         std::sort(picked.begin(), picked.end());
         const std::string current = list_->current() < entries_.size() ? entries_[list_->current()].name : "";
         arrange();
-        fill(current, false, false);
+        fill(current, false, same);
         if (!picked.empty())
             for (size_t i = 0; i < entries_.size(); ++i)
                 if (std::binary_search(picked.begin(), picked.end(), pathOf(i))) list_->pick(i, true);
         counted_ = count();
-        if (!list_->pickedCount()) say(counted_);
+        if (!same && !list_->pickedCount()) say(counted_);
     }
 
     void fill(const std::string& current, bool in_sight, bool same) {
@@ -1649,7 +1681,9 @@ private:
     bool left_ = false;             // the stick that's open went meanwhile
     std::vector<std::string> cut_;
     uint32_t asked_ = 0;
-    std::chrono::steady_clock::time_point asked_places_{}, job_since_{};
+    std::chrono::steady_clock::time_point asked_places_{}, job_since_{}, looked_{};
+    std::chrono::milliseconds look_wait_{2000};
+    bool looking_ = false;
 
     uint32_t job_ = 0;
     bool starting_ = false;
