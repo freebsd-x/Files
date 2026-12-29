@@ -72,6 +72,21 @@ TEST(FilesView, Date) {
     EXPECT_EQ("", date(0));
 }
 
+TEST(FilesView, SharedFoldersByTheirAddress) {
+    using P = std::pair<std::string, std::string>;
+    EXPECT_EQ((P{"PC", "My files"}), typedShare(" \\\\PC\\My files\\old "));
+    EXPECT_EQ((P{"192.168.0.12", "사진"}), typedShare("\\\\192.168.0.12\\사진"));
+    EXPECT_EQ((P{"PC", ""}), typedShare("\\\\PC"));
+    EXPECT_EQ((P{"nas.local", "My files"}), typedShare("SMB://me@nas.local/My%20files/"));
+    EXPECT_EQ((P{"nas", "100%"}), typedShare("smb://nas/100%"));
+    EXPECT_FALSE(typedShare("\\\\"));
+    EXPECT_FALSE(typedShare("smb://"));
+    EXPECT_FALSE(typedShare("/tmp"));
+    EXPECT_FALSE(typedShare("//tmp"));
+    EXPECT_FALSE(typedShare("a\\b"));
+    EXPECT_FALSE(typedShare(""));
+}
+
 TEST(FilesView, PathsAsTheyreTyped) {
     auto typed = [](const char* t, const char* at = "/home/a/Music") { return typedPath(t, "/home/a", at); };
     EXPECT_EQ("/tmp", typed("/tmp/"));

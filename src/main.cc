@@ -26,6 +26,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <strings.h>
 #include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -562,9 +563,17 @@ private:
         keep->setAccessibilityLabel(tr("Remember the password"));
         (!known && it.computer.empty() ? computer : !known && it.folder.empty() && why.empty() ? folder : it.user.empty() && why.empty() ? user : password)->setAutofocus(true);
         auto chosen = std::make_shared<std::pair<std::string, std::string>>(it.computer, it.address);   // (one of those nearby, and where)
-        auto done = [this, it, computer, folder, user, password, keep, chosen] {
+        // (The whole address typed or pasted for the computer: each part in its own field.)
+        auto split = [computer, folder] {
+            const auto share = files::typedShare(computer->text());
+            if (!share) return;
+            computer->setText(share->first);
+            if (!share->second.empty()) folder->setText(share->second);
+        };
+        auto done = [this, split, it, computer, folder, user, password, keep, chosen] {
             Share to = it;
             if (to.name.empty()) {
+                split();
                 to.computer = computer->text();
                 to.folder = folder->text();
                 to.address = to.computer == chosen->first ? chosen->second : "";
@@ -579,7 +588,7 @@ private:
         };
         for (const auto& f : {user, password}) f->setOnSubmit([done](const std::string&) { XApplication::post(done); });
         // (Enter goes on to what's still to be said; only Open is a guest's, or asks which folders there are.)
-        computer->setOnSubmit([done, folder](const std::string&) { XApplication::post([done, folder] { if (folder->text().empty()) (void)XApplication::focusWidget(folder); else done(); }); });
+        computer->setOnSubmit([done, split, folder, user](const std::string&) { XApplication::post([done, split, folder, user] { split(); if (!folder->text().empty() && user->text().empty()) (void)XApplication::focusWidget(user); else if (folder->text().empty()) (void)XApplication::focusWidget(folder); else done(); }); });
         folder->setOnSubmit([done, user](const std::string& s) { XApplication::post([done, user, none = s.empty()] { if (none && user->text().empty()) (void)XApplication::focusWidget(user); else done(); }); });
         if (!known) folder->setPlaceholder(tr("Empty: choose from a list"));
         auto go = button("Open", done);
@@ -920,10 +929,27 @@ private:
         if (to.size() > kMost) to.erase(to.begin());
     }
 
+    // Another computer's folder, by its address: gone to if it's open, else asked as whom.
+    void goShare(const std::string& computer, const std::string& folder) {
+        const auto same = [](const std::string& a, const std::string& b) { return a.size() == b.size() && strcasecmp(a.c_str(), b.c_str()) == 0; };
+        showPath();
+        for (const auto& s : shares_)
+            if (same(s.computer, computer) && same(s.folder, folder)) {
+                if (s.path.empty()) askShare(s, "");
+                else go(s.path);
+                return;
+            }
+        Share to;
+        to.computer = computer;
+        to.folder = folder;
+        askShare(to, "");
+    }
+
     // What was typed for a path: gone to. A file's: its folder, with the file in sight.
     void goTyped(const std::string& text) {
         XApplication::requestFocus(nullptr);
         if (text == shownPath()) { reload(); return; }
+        if (const auto share = files::typedShare(text)) { goShare(share->first, share->second); return; }
         const std::string path = text == tr("Trash") ? kTrash : files::typedPath(text, home_, at_);
         if (path.empty()) showPath();
         else go(path, {}, {}, Way::Typed);
@@ -1556,8 +1582,8 @@ private:
             if ((k == 28 || k == 96) && !filter_->text().empty()) { open(list_->current() == none ? 0 : list_->current()); return true; }
             return false;                                                      // the rest is the field's
         }
-        // "/" begins a path (no name has one in it); letters go to the filter.
-        if (!ctrl && !alt && e.char_value_ == '/') { path_->focus(); path_->selectAll(); return false; }
+        // "/" begins a path (no name has one in it), "\\" a Windows PC's; letters go to the filter.
+        if (!ctrl && !alt && (e.char_value_ == '/' || e.char_value_ == '\\')) { path_->focus(); path_->selectAll(); return false; }
         if (!ctrl && !alt && static_cast<uint32_t>(e.char_value_) > 32 && static_cast<uint32_t>(e.char_value_) != 127) { filter_->focus(); return false; }
         if (ctrl) {
             switch (k) {
