@@ -55,15 +55,20 @@ bool before(const E& a, const E& b, Sort s) {
 
 // A shared folder's address, as Windows and others write it: \\computer\folder or
 // smb://computer/folder. The computer and the folder ("" if only the computer is said; what's
-// further in is left out); nothing for what's no such address.
-inline std::optional<std::pair<std::string, std::string>> typedShare(std::string_view text) {
+// further in is left out); nothing for what's no such address. With `here`, what's at the top of
+// this computer: //computer/folder too, if that's nothing here.
+inline std::optional<std::pair<std::string, std::string>> typedShare(std::string_view text, const std::vector<std::string>* here = nullptr) {
     while (!text.empty() && static_cast<unsigned char>(text.front()) <= ' ') text.remove_prefix(1);
     while (!text.empty() && static_cast<unsigned char>(text.back()) <= ' ') text.remove_suffix(1);
     constexpr std::string_view kScheme = "smb://";
     const bool link = text.size() > kScheme.size() && std::equal(kScheme.begin(), kScheme.end(), text.begin(), [](char a, char b) { return a == (b >= 'A' && b <= 'Z' ? b + 32 : b); });
     if (link) text.remove_prefix(kScheme.size());
     else if (text.starts_with("\\\\")) text.remove_prefix(2);
-    else return std::nullopt;
+    else if (here && text.starts_with("//")) {
+        text.remove_prefix(2);
+        const size_t end = text.find('/');
+        if (end == 0 || end == text.npos || end + 1 == text.size() || std::find(here->begin(), here->end(), text.substr(0, end)) != here->end()) return std::nullopt;
+    } else return std::nullopt;
     const char* between = link ? "/" : "\\/";
     const auto part = [&] {
         const size_t end = std::min(text.find_first_of(between), text.size());

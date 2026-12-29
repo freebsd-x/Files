@@ -28,6 +28,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <dirent.h>
 #include <strings.h>
 #include <sys/param.h>
 #include <sys/mount.h>
@@ -87,6 +88,10 @@ public:
             home_in_ = std::string(real).substr(on.size());
         }
         at_ = home_;
+        if (DIR* top = ::opendir("/")) {
+            while (const dirent* e = ::readdir(top)) top_.push_back(e->d_name);
+            ::closedir(top);
+        }
         for (const char* name : kUsual) {
             struct stat st{};
             if (::stat((home_ + "/" + name).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) usual_.push_back(name);
@@ -588,7 +593,8 @@ private:
         auto chosen = std::make_shared<std::pair<std::string, std::string>>(it.computer, it.address);   // (one of those nearby, and where)
         // (The whole address typed or pasted for the computer: each part in its own field.)
         auto split = [computer, folder] {
-            const auto share = files::typedShare(computer->text());
+            static const std::vector<std::string> kNone;       // (a computer it is, here)
+            const auto share = files::typedShare(computer->text(), &kNone);
             if (!share) return;
             computer->setText(share->first);
             if (!share->second.empty()) folder->setText(share->second);
@@ -984,7 +990,7 @@ private:
     void goTyped(const std::string& text) {
         XApplication::requestFocus(nullptr);
         if (text == shownPath()) { reload(); return; }
-        if (const auto share = files::typedShare(text)) { goShare(share->first, share->second); return; }
+        if (const auto share = files::typedShare(text, &top_)) { goShare(share->first, share->second); return; }
         const std::string path = text == tr("Trash") ? kTrash : files::typedPath(text, home_, at_);
         if (path.empty()) showPath();
         else go(path, {}, {}, Way::Typed);
@@ -1696,6 +1702,7 @@ private:
     static constexpr float kSide = 264.0f;
 
     std::string home_, home_in_, snapshots_, at_, counted_;
+    std::vector<std::string> top_;     // what is at the top of this computer
     std::vector<Entry> all_, entries_;          // the folder; what's shown of it, in its order
     files::Sort sort_, trash_sort_{files::SortBy::Date, true};
     std::vector<ListColumn> columns_;

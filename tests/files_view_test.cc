@@ -83,6 +83,9 @@ TEST(FilesView, SharedFoldersByTheirAddress) {
     EXPECT_FALSE(typedShare("smb://"));
     EXPECT_FALSE(typedShare("/tmp"));
     EXPECT_FALSE(typedShare("//tmp"));
+    const std::vector<std::string> here{"tmp", "home"};
+    EXPECT_EQ((P{"PC", "사진"}), typedShare("//PC/사진/old", &here));
+    for (const char* not_one : {"//tmp/a", "//home/me", "//PC", "//PC/", "///PC/a", "/PC/a"}) EXPECT_FALSE(typedShare(not_one, &here)) << not_one;
     EXPECT_FALSE(typedShare("a\\b"));
     EXPECT_FALSE(typedShare(""));
 }
