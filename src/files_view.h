@@ -4,6 +4,7 @@
 // No window in here, so it can be tested by itself.
 
 #include "xkit/file_names.h"
+#include "shared/hangul_names.h"
 #include <vector>
 #include <utility>
 #include <string_view>
@@ -112,7 +113,8 @@ inline std::string typedPath(std::string text, const std::string& home, const st
 }
 
 // Every word of `filter` is somewhere in the name.
-inline bool matches(const std::string& name, const std::string& filter) {
+inline bool matches(const std::string& as_named, const std::string& typed) {
+    const std::string name = fbx::shared::wholeSyllables(as_named), filter = fbx::shared::wholeSyllables(typed);   // (a Mac's names)
     auto same = [](char a, char b) { return lower(a) == lower(b); };
     for (size_t at = 0; at < filter.size();) {
         const size_t end = std::min(filter.find(' ', at), filter.size());

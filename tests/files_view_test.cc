@@ -61,6 +61,7 @@ TEST(FilesView, Filter) {
     EXPECT_TRUE(matches("Holiday Photo.JPG", "jpg hol"));
     EXPECT_FALSE(matches("Holiday Photo.JPG", "photo png"));
     EXPECT_TRUE(matches("휴가 사진.jpg", "사진"));
+    EXPECT_TRUE(matches("\u1112\u1172\u1100\u1161 \u1109\u1161\u110C\u1175\u11AB.jpg", "사진"));   // (from a Mac)
     EXPECT_TRUE(matches("a", ""));
     EXPECT_TRUE(matches("a", "  "));
 }
