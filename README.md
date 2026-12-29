@@ -7,6 +7,9 @@ Shows your home folder, `/tmp`, its ZFS snapshots and the drives mounted in
 
 - Places at the left: Home, the usual folders, Trash, Snapshots, drives. Files can
   be dropped on them: they move there (to another drive, they're copied).
+- The path at the top can be typed in: Ctrl+L (or just "/"), then Enter. "~" is your home folder,
+  and a file's path opens its folder. The arrows beside it, and Alt+Left and Alt+Right, go back
+  and forward, as in a browser; Alt+Up goes one folder up.
 - Click a heading to sort by it, again for the other way round. Type to see only
   the names that have it (Esc ends that). Ctrl+H or "Hidden files" shows the names
   that start with a dot. The sorting and that switch are remembered.

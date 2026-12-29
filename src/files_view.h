@@ -4,6 +4,7 @@
 // No window in here, so it can be tested by itself.
 
 #include "xkit/file_names.h"
+#include <vector>
 #include <algorithm>
 #include <cstdint>
 #include <ctime>
@@ -47,6 +48,28 @@ bool before(const E& a, const E& b, Sort s) {
         if (s.by != SortBy::Name) return c < 0;
     }
     return s.down ? c > 0 : c < 0;
+}
+
+// A path as it was typed: "~" is home, and one that doesn't begin at the top is from `at`
+// (from home, if that's no folder); "." and ".." and what's doubled are taken out. "" for nothing.
+inline std::string typedPath(std::string text, const std::string& home, const std::string& at) {
+    const char* blank = " \t\r\n";
+    text.erase(0, std::min(text.find_first_not_of(blank), text.size()));
+    text.erase(text.find_last_not_of(blank) + 1);
+    if (text.empty()) return {};
+    if (text == "~" || text.starts_with("~/")) text = home + text.substr(1);
+    else if (text[0] != '/') text = (at.starts_with('/') ? at : home) + "/" + text;
+    std::vector<std::string> parts;
+    for (size_t i = 0; i < text.size();) {
+        const size_t end = std::min(text.find('/', i), text.size());
+        std::string part = text.substr(i, end - i);
+        if (part == "..") { if (!parts.empty()) parts.pop_back(); }
+        else if (!part.empty() && part != ".") parts.push_back(std::move(part));
+        i = end + 1;
+    }
+    std::string out;
+    for (const auto& part : parts) out += "/" + part;
+    return out.empty() ? "/" : out;
 }
 
 // Every word of `filter` is somewhere in the name.

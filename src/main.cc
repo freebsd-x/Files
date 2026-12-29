@@ -86,7 +86,16 @@ public:
     }
 
     std::shared_ptr<Widget> build() {
-        path_ = label("", textSize(TextRole::Body), ThemeRole::AccentText);
+        path_ = std::make_shared<TextInputWidget>();           // where it is, and where to go: typed in
+        path_->setAccessibilityLabel(tr("Folder path"));
+        path_->setFontSize(textSize(TextRole::Body));
+        path_->setFixedSize(0, 34);
+        path_->setFlexGrow(1.0f);
+        path_->setPadding(8);
+        path_->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        path_->setBackgroundColor(ThemeRole::Background);
+        path_->setBorderRadius(radius::control);
+        path_->setOnSubmit([this](const std::string& t) { goTyped(t); });
         status_ = label(tr("Loading…"), textSize(TextRole::Body), ThemeRole::TextSecondary);
 
         list_ = std::make_shared<ListViewWidget>();
@@ -137,6 +146,10 @@ public:
         filter_->setBorderRadius(radius::control);
         filter_->setOnChanged([this](const std::string&) { again(); });
 
+        back_button_ = button(ICON_ARROW_LEFT, [this] { goAlong(Way::Back); });
+        back_button_->setAccessibilityLabel(tr("Back"));
+        forward_button_ = button(ICON_ARROW_RIGHT, [this] { goAlong(Way::Forward); });
+        forward_button_->setAccessibilityLabel(tr("Forward"));
         up_ = button(ICON_ARROW_UP "  " + tr("Up"), [this] { up(); });
         new_folder_ = button("New Folder", [this] { newFolder(); });
         paste_ = button("Paste", [this] { paste(); });
@@ -265,7 +278,7 @@ private:
     }
     void say(const std::string& s) {
         said_ = tr(s);   // (in the desktop's language: words joined with a name come translated)
-        status_->setText(fitted(said_, 12.0f, wide() - 300.0f * textScale(), false));
+        status_->setText(fitted(said_, 12.0f, wide() - 300.0f * textScale()));
         XApplication::requestFrame();
     }
     [[nodiscard]] static float wide() {
@@ -273,14 +286,10 @@ private:
         XApplication::windowSize(w, h);
         return w > 0 ? static_cast<float>(w) : 1000.0f;
     }
-    // As much as there's room for: the start of a sentence, or the end of a path.
-    static std::string fitted(std::string s, float size, float room, bool end) {
+    // As much of it, from its start, as there's room for.
+    static std::string fitted(const std::string& s, float size, float room) {
         auto fits = [&](const std::string& t) { return fbx::xrender::FontManager::measureText(t, size * textScale()) <= room; };
         if (fits(s)) return s;
-        if (end)                                           // whole folders, while there are some to leave out
-            for (size_t at = s.find('/', 1); at != std::string::npos; at = s.find('/', at + 1))
-                if (std::string t = "…" + s.substr(at); fits(t)) return t;
-        if (end) s = s.substr(s.rfind('/') == std::string::npos ? 0 : s.rfind('/'));
         std::vector<size_t> letters;
         for (size_t i = 0; i < s.size(); ++i) if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) letters.push_back(i);
         size_t lo = 0, hi = letters.size();                // the first lo letters fit
@@ -290,9 +299,13 @@ private:
         }
         return letters.empty() ? s : s.substr(0, letters[lo]) + "…";
     }
+    [[nodiscard]] std::string shownPath() const { return files::shown(inTrash() ? tr("Trash") : snapshotList() ? tr("Snapshots") : at_); }
+    [[nodiscard]] static bool typingIn(const std::shared_ptr<TextInputWidget>& field) {
+        const auto focused = XApplication::getFocusedElement();
+        return focused && focused->sourceWidget() == field;
+    }
     void showPath() {
-        path_->setText(fitted(files::shown(inTrash() ? "Trash" : snapshotList() ? "Snapshots" : at_), 13.0f,
-                              wide() - 270.0f - (inTrash() || changeable() ? 250.0f : 190.0f) * textScale(), true));
+        if (!typingIn(path_)) path_->setText(shownPath());     // (not over what's being typed)
     }
 
     // ── Where it is ──────────────────────────────────────────────────────────
@@ -311,7 +324,8 @@ private:
     void showHeader() {
         header_->clearChildren();
         showPath();
-        Widgets w{up_, path_, std::make_shared<Spacer>(1, 1, /*flexible=*/true)};
+        showAlong();
+        Widgets w{back_button_, forward_button_, up_, path_, filter_};
         if (inTrash()) w.push_back(empty_);
         else if (snapshotList()) w.push_back(take_snapshot_);
         else if (changeable()) { w.push_back(new_folder_); w.push_back(paste_); }
@@ -320,7 +334,6 @@ private:
             if (s->free_) w.push_back(label(trf("{0} free", {files::size(s->free_)}), textSize(TextRole::Body), ThemeRole::TextSecondary));   // (a phone's isn't known here)
             w.push_back(button(ICON_EJECT "  " + tr("Eject"), [this, dev, name] { eject(dev, name); }));
         }
-        w.insert(w.begin() + 3, filter_);
         for (auto& c : w) header_->addChild(c);
         header_->setBackgroundColor(changeable() ? ThemeRole::Surface : ThemeRole::Background);   // (one that can't be changed: set back)
         showPlaces();
@@ -619,7 +632,7 @@ private:
                 // (Two of one name: told apart by where they are.)
                 const bool one = std::count_if(all.begin(), all.end(), [&](const Near& o) { return o.shown == f.shown; }) < 2;
                 const std::string name = one ? f.shown : f.shown + " (" + f.address + ")";
-                auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fitted(name, textSize(TextRole::Body), 390.0f * textScale(), false), textSize(TextRole::Body)),
+                auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fitted(name, textSize(TextRole::Body), 390.0f * textScale()), textSize(TextRole::Body)),
                                                         [choose, f] { choose(f.computer, f.address); });
                 b->setPadding(6);
                 b->setAccessibilityLabel(name);
@@ -702,7 +715,7 @@ private:
         list->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
         std::shared_ptr<ButtonWidget> first;
         for (const auto& n : names) {
-            auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fitted(files::shown(n), textSize(TextRole::Body), 390.0f * textScale(), false), textSize(TextRole::Body)), [this, it, with, n] {
+            auto b = std::make_shared<ButtonWidget>(std::make_shared<TextWidget>(fitted(files::shown(n), textSize(TextRole::Body), 390.0f * textScale()), textSize(TextRole::Body)), [this, it, with, n] {
                 Share to = it;
                 to.folder = n;
                 dropCard();
@@ -881,21 +894,57 @@ private:
         });
     }
 
+    enum class Way { New, Back, Forward, Typed };
+    struct Been { std::string path, on; };      // a folder, and the name the keys were on in it
+
+    // Where it was before (Alt+Left), and from there on again (Alt+Right).
+    void goAlong(Way way) {
+        const auto& from = way == Way::Back ? back_ : forward_;
+        if (!from.empty()) go(from.back().path, from.back().on, {}, way);
+    }
+    void showAlong() {
+        back_button_->setEnabled(!back_.empty());
+        forward_button_->setEnabled(!forward_.empty());
+    }
+    void remember(Way way, Been left) {
+        constexpr size_t kMost = 100;
+        if (way == Way::Back) back_.pop_back();
+        else if (way == Way::Forward) forward_.pop_back();
+        else forward_.clear();
+        auto& to = way == Way::Back ? forward_ : back_;
+        to.push_back(std::move(left));
+        if (to.size() > kMost) to.erase(to.begin());
+    }
+
+    // What was typed for a path: gone to. A file's: its folder, with the file in sight.
+    void goTyped(const std::string& text) {
+        XApplication::requestFocus(nullptr);
+        if (text == shownPath()) { reload(); return; }
+        const std::string path = text == tr("Trash") ? kTrash : files::typedPath(text, home_, at_);
+        if (path.empty()) showPath();
+        else go(path, {}, {}, Way::Typed);
+    }
+
     // Shows `path`; `show`: the name to have in sight, as the one the keys are on.
-    void go(const std::string& path, const std::string& show = {}, const std::string& note = {}) {
+    void go(const std::string& path, const std::string& show = {}, const std::string& note = {}, Way way = Way::New) {
         const uint32_t n = ++asked_;
         if (note.empty()) say("Loading…");
         if (path != at_) filter_->setText("");
-        auto got = [this, n, path, show, note](files::Reply r) {
+        auto got = [this, n, path, show, note, way](files::Reply r) {
             if (n != asked_) return;                        // somewhere else was asked for since
             leaving_.clear();
             if (r.error) {
+                if (way == Way::Typed && r.error == ENOTDIR && path != "/") { go(parentOf(path), lastOf(path), {}, way); return; }
+                if (way == Way::Typed) (void)XApplication::focusWidget(path_);   // (to be put right)
+                if (auto& gone = way == Way::Back ? back_ : forward_; (way == Way::Back || way == Way::Forward) && !gone.empty()) { gone.pop_back(); showAlong(); }   // (the next time: the one before it)
                 say(r.error == EACCES ? "Files can look in your home folder, /tmp, snapshots and drives." : r.text);
                 return;
             }
             const bool same = path == at_;
             const size_t was = list_->current();
             const std::string current = same && was < entries_.size() ? entries_[was].name : "";
+            if (!same && been_) remember(way, {at_, was < entries_.size() ? entries_[was].name : ""});
+            been_ = true;
             at_ = path;
             all_ = files::entries(r.data);
             if (path == home_) seeUsual();
@@ -1486,6 +1535,15 @@ private:
         if (e.modifiers_ & 8u) return false;
         const size_t none = ListViewWidget::kNone;
         if (ctrl && !alt && k == 33) { filter_->focus(); filter_->selectAll(); return true; }   // F
+        if (ctrl && !alt && k == 38) { path_->focus(); path_->selectAll(); return true; }       // L
+        if (alt && !ctrl && !shift && (k == 105 || k == 106)) { goAlong(k == 105 ? Way::Back : Way::Forward); return true; }   // Left, Right
+        if (typingIn(path_)) {
+            if (k != 1 && k != 108) return false;                              // (Enter: goTyped)
+            XApplication::requestFocus(nullptr);                               // Esc, Down: as it was
+            path_->setText(shownPath());
+            XApplication::requestFrame();
+            return true;
+        }
         const auto focused = XApplication::getFocusedElement();
         if (focused && focused->getRenderNode() && focused->getRenderNode()->cursor() == CursorShape::Text) {
             if (k == 1) { filter_->setText(""); again(); XApplication::requestFocus(nullptr); return true; }   // Esc
@@ -1493,7 +1551,8 @@ private:
             if ((k == 28 || k == 96) && !filter_->text().empty()) { open(list_->current() == none ? 0 : list_->current()); return true; }
             return false;                                                      // the rest is the field's
         }
-        // Letters go to the filter.
+        // "/" begins a path (no name has one in it); letters go to the filter.
+        if (!ctrl && !alt && e.char_value_ == '/') { path_->focus(); path_->selectAll(); return false; }
         if (!ctrl && !alt && static_cast<uint32_t>(e.char_value_) > 32 && static_cast<uint32_t>(e.char_value_) != 127) { filter_->focus(); return false; }
         if (ctrl) {
             switch (k) {
@@ -1569,11 +1628,14 @@ private:
     bool typing_ = false;                                    // the card up is one a name is typed in
     std::function<void()> card_esc_, after_typing_, after_card_, lay_out_;
 
-    std::shared_ptr<TextWidget> path_, status_, none_, job_text_;
+    std::vector<Been> back_, forward_;
+    bool been_ = false;             // (somewhere: the first folder has none before it)
+
+    std::shared_ptr<TextWidget> status_, none_, job_text_;
     std::shared_ptr<ListViewWidget> list_, places_;
-    std::shared_ptr<TextInputWidget> filter_;
+    std::shared_ptr<TextInputWidget> filter_, path_;
     std::shared_ptr<CheckboxWidget> hidden_box_;
-    std::shared_ptr<ButtonWidget> up_, new_folder_, paste_, take_snapshot_, empty_, undo_;
+    std::shared_ptr<ButtonWidget> back_button_, forward_button_, up_, new_folder_, paste_, take_snapshot_, empty_, undo_;
     std::shared_ptr<FlexRow> header_, picked_row_, job_row_, headings_;
     std::shared_ptr<ProgressBarWidget> job_bar_;
 };

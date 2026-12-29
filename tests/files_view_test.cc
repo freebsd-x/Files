@@ -70,3 +70,19 @@ TEST(FilesView, Date) {
     EXPECT_EQ("2026-12-16 05:05", date(1797397500));
     EXPECT_EQ("", date(0));
 }
+
+TEST(FilesView, PathsAsTheyreTyped) {
+    auto typed = [](const char* t, const char* at = "/home/a/Music") { return typedPath(t, "/home/a", at); };
+    EXPECT_EQ("/tmp", typed("/tmp/"));
+    EXPECT_EQ("/home/a", typed("~"));
+    EXPECT_EQ("/home/a/My files", typed("  ~//My files/ "));
+    EXPECT_EQ("/home/a/Music/old", typed("old"));
+    EXPECT_EQ("/home/a/old", typed("old", "trash:"));
+    EXPECT_EQ("/home/a/Pictures", typed("../Pictures/."));
+    EXPECT_EQ("/", typed("/../.."));
+    EXPECT_EQ("/", typed("/"));
+    EXPECT_EQ("/home/a/Music/~x", typed("~x"));
+    EXPECT_EQ("/home/a/Music/...", typed("..."));
+    EXPECT_EQ("", typed("  "));
+    EXPECT_EQ("", typed(""));
+}
