@@ -441,7 +441,6 @@ private:
         const size_t grabbed = std::exchange(pressed_, kNone);
         std::vector<std::string> paths{pathOf(grabbed)};
         for (size_t i = 0; i < entries_.size(); ++i) if (picked_[i] && i != grabbed) paths.push_back(pathOf(i));
-        if (paths[0].size() >= sizeof(DnDStartRequest::data_)) { Toast::show("That name is too long to drag. Cut it and paste it instead."); return; }
         grabbed_cell_ = cells_[grabbed];
         dragging_ = paths;
         files::call(FilesOpcode::Drag, FilesDrag{1}, paths, nullptr);

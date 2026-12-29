@@ -114,10 +114,6 @@ public:
         list_->setDragData([this](size_t i) -> std::optional<std::string> {
             if (i >= entries_.size() || inTrash() || snapshotList()) return std::nullopt;
             std::string path = pathOf(i);
-            if (path.size() >= sizeof(DnDStartRequest::data_)) {
-                say("That file is in too many folders to be dragged. Open it, or copy it.");
-                return std::nullopt;
-            }
             dragged_ = {path, pathsOf(meant(i)), changeable(), std::chrono::steady_clock::now()};
             // The one held first: told to the service, for the desktop if it's let go there (#39).
             std::erase(dragged_.paths, path);
