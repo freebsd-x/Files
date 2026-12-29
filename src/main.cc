@@ -942,7 +942,7 @@ private:
                 if (way == Way::Typed) (void)XApplication::focusWidget(path_);   // (to be put right)
                 const char* none = way == Way::Typed && r.error == ENOENT ? "There's no folder or file at that path." : nullptr;
                 if (auto& gone = way == Way::Back ? back_ : forward_; (way == Way::Back || way == Way::Forward) && !gone.empty()) { gone.pop_back(); showAlong(); }   // (the next time: the one before it)
-                say(r.error == EACCES ? "Files can look in your home folder, /tmp, snapshots and drives." : none ? none : r.text);
+                say(r.error == EACCES && !path.starts_with("/network/") ? "Files can look in your home folder, /tmp, snapshots and drives." : none ? none : r.text);
                 return;
             }
             const bool same = path == at_;
