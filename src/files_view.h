@@ -5,6 +5,7 @@
 
 #include "xkit/file_names.h"
 #include "shared/hangul_names.h"
+#include "shared/letter_case.h"
 #include <vector>
 #include <utility>
 #include <string_view>
@@ -114,11 +115,11 @@ inline std::string typedPath(std::string text, const std::string& home, const st
 
 // Every word of `filter` is somewhere in the name.
 inline bool matches(const std::string& as_named, const std::string& typed) {
-    const std::string name = fbx::shared::wholeSyllables(as_named), filter = fbx::shared::wholeSyllables(typed);   // (a Mac's names)
-    auto same = [](char a, char b) { return lower(a) == lower(b); };
+    using fbx::shared::lowerCase, fbx::shared::wholeSyllables;   // (a Mac's names)
+    const std::string name = lowerCase(wholeSyllables(as_named)), filter = lowerCase(wholeSyllables(typed));
     for (size_t at = 0; at < filter.size();) {
         const size_t end = std::min(filter.find(' ', at), filter.size());
-        if (end > at && std::search(name.begin(), name.end(), filter.begin() + static_cast<long>(at), filter.begin() + static_cast<long>(end), same) == name.end()) return false;
+        if (end > at && name.find(filter.substr(at, end - at)) == name.npos) return false;
         at = end + 1;
     }
     return true;
