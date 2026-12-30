@@ -1264,6 +1264,8 @@ private:
                 if (one && files::isArchive(entries_[i].name) && !entries_[i].folder())
                     m.push_back({"Extract Here", [this, p = pathOf(i)] { extract(p, ""); }});
             }
+            if (one && changeable() && entries_[i].folder() && shareable(pathOf(i)))
+                m.push_back({tr("Share…"), its([this](const Rows& r) { askSharing(pathOf(r[0]), entries_[r[0]].name); })});
             if (one) m.push_back({"Copy path", [p = pathOf(i)] {
                 Clipboard::setString(*XApplication::getBus(), p);
                 Toast::show("Copied path");
@@ -1518,6 +1520,121 @@ private:
         r->setGap(8);
         r->setMainAxisAlignment(MainAxisAlignment::End);
         return r;
+    }
+
+    // ── Sharing a folder with other computers (com.freebsdx.Sharing) ──────────
+
+    // One of the person's own folders, as sharing has them: in the home, nothing hidden on the way.
+    [[nodiscard]] bool shareable(const std::string& path) const {
+        if (path.size() <= home_.size() + 1 || path.compare(0, home_.size() + 1, home_ + "/") != 0) return false;
+        for (size_t at = home_.size() + 1; at < path.size();) {
+            const size_t end = std::min(path.find('/', at), path.size());
+            if (end == at || path[at] == '.') return false;
+            at = end + 1;
+        }
+        return true;
+    }
+
+    struct SharedOne { std::string name, path; bool writable = false; };
+    // Everything shared, one at a time (each answer is one), then `then`.
+    void sharedList(std::function<void(std::vector<SharedOne>, bool others)> then,
+                    std::shared_ptr<std::vector<SharedOne>> got = nullptr, uint32_t index = 0) {
+        if (!got) got = std::make_shared<std::vector<SharedOne>>();
+        XApplication::getBus()->Call("com.freebsdx.Sharing", static_cast<uint32_t>(SharingOpcode::List),
+                                     {reinterpret_cast<const uint8_t*>(&index), sizeof(index)},
+                                     [this, then, got, index](const XBusMessage& m) {
+            SharingEntry e{};
+            std::memcpy(&e, m.payload_, sizeof(e));
+            if (e.result_ == 0 && index < 64) {
+                got->push_back({std::string(e.name_, ::strnlen(e.name_, sizeof(e.name_))),
+                                std::string(e.path_, ::strnlen(e.path_, sizeof(e.path_))), e.writable_ != 0});
+                if (got->size() < e.total_) { sharedList(then, got, index + 1); return; }
+            }
+            then(*got, e.others_ != 0);
+        });
+    }
+
+    // The name other computers see: the folder's own, without what Windows can't have in one.
+    static std::string networkName(const std::string& folder) {
+        std::string out;
+        for (const char c : folder) {
+            const unsigned char u = static_cast<unsigned char>(c);
+            if (u < 0x20 || u == 0x7f || std::strchr("\\/:*?\"<>|\t", c)) continue;
+            if (out.size() >= 47) break;
+            out += c;
+        }
+        while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80 && out.size() == 47) out.pop_back();
+        return out.empty() ? "Shared" : out;
+    }
+
+    static std::string sharingWhy(int32_t r) {
+        switch (-r) {
+        case EPERM:      return "Only an administrator can share folders with other computers.";
+        case EBUSY:      return "Someone else on this computer shares their folders. Only one person's can be shared at a time.";
+        case EEXIST:     return "Another shared folder has that name.";
+        case EINVAL:     return "That folder can't be shared: only your own folders in your home can.";
+        case EADDRINUSE: return "Another program has the port that sharing uses (445).";
+        case ENOTCONN:   return "The system's service for sharing isn't running.";
+        default:         return trf("It couldn't be done (error {0}).", {std::to_string(-r)});
+        }
+    }
+
+    void askSharing(const std::string& path, const std::string& folder) {
+        sharedList([this, path, folder](std::vector<SharedOne> all, bool others) {
+            if (others) { say(sharingWhy(-EBUSY)); return; }
+            // (Compared by the folder's own name at the end too: what's kept is its real path,
+            // and $HOME may be a link to it.)
+            const auto was = std::find_if(all.begin(), all.end(), [&](const SharedOne& s) {
+                char real[PATH_MAX];
+                return s.path == path || (::realpath(path.c_str(), real) && s.path == real);
+            });
+            const bool shared = was != all.end();
+            auto name = std::make_shared<TextInputWidget>(shared ? was->name : networkName(folder));
+            name->setFixedSize(380, 40);
+            name->setAccessibilityLabel(tr("Name on the network"));
+            name->setAutofocus(true);
+            auto change = std::make_shared<CheckboxWidget>(shared && was->writable);
+            change->setAccessibilityLabel(tr("Others may change what's in it"));
+            auto says = label(tr("Other computers on this network can open it. They sign in with the name and sharing password of someone who uses this computer (Settings > Accounts)."),
+                              textSize(TextRole::Body), ThemeRole::TextSecondary);
+            says->setWrap(true);
+            auto send = [this, path, folder, name, change](bool stop) {
+                SharingFolder f{};
+                f.writable_ = change->checked() ? 1 : 0;
+                const std::string n = name->text();
+                if (!stop && n.empty()) { say("A name is needed."); return; }
+                std::strncpy(f.name_, n.c_str(), sizeof(f.name_) - 1);
+                std::strncpy(f.path_, path.c_str(), sizeof(f.path_) - 1);
+                if (path.size() >= sizeof(f.path_)) { say("That folder's path is too long to share."); return; }
+                dropCard();
+                say(stop ? "Stopping sharing…" : "Sharing…");
+                XApplication::getBus()->Call("com.freebsdx.Sharing", static_cast<uint32_t>(stop ? SharingOpcode::Stop : SharingOpcode::Share),
+                                             {reinterpret_cast<const uint8_t*>(&f), sizeof(f)}, [this, stop, folder, n](const XBusMessage& m) {
+                    SharingResult r{};
+                    std::memcpy(&r, m.payload_, sizeof(r));
+                    if (r.result_ != 0) { say(sharingWhy(r.result_)); return; }
+                    say(stop ? trf("“{0}” isn't shared any more.", {files::shown(folder)})
+                             : trf("“{0}” is shared as {1}.", {files::shown(folder), n}));
+                });
+            };
+            auto go = button(shared ? "Save" : "Share", [send] { send(false); });
+            go->setColor(ThemeManager::getInstance().getCurrentTheme().accent);
+            name->setOnSubmit([send](const std::string&) { XApplication::post([send] { send(false); }); });
+            Widgets row{button("Cancel", [this] { dropCard(); })};
+            if (shared) row.push_back(button("Stop Sharing", [send] { send(true); }));
+            row.push_back(go);
+            card({std::make_shared<TextWidget>(trf("Share “{0}”", {files::shown(folder)}), textSize(TextRole::Title)), says,
+                  label(tr("Name on the network"), textSize(TextRole::Body), ThemeRole::TextSecondary), name,
+                  [&] {
+                      auto row = std::make_shared<FlexRow>();
+                      row->setGap(8);
+                      row->addChild(change);
+                      row->addChild(label(tr("Others may change what's in it"), textSize(TextRole::Body), ThemeRole::Text));
+                      return std::static_pointer_cast<Widget>(row);
+                  }(),
+                  buttons(std::move(row))}, [] {});
+            typing_ = true;
+        });
     }
 
     void askName(const std::string& title, const std::string& name, const std::string& ok, std::function<void(const std::string&)> then) {
