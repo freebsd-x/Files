@@ -1524,6 +1524,15 @@ private:
 
     // ── Sharing a folder with other computers (com.freebsdx.Sharing) ──────────
 
+    // A checkbox and what it means, side by side.
+    static std::shared_ptr<Widget> checkRow(std::shared_ptr<CheckboxWidget> box, const char* words) {
+        auto row = std::make_shared<FlexRow>();
+        row->setGap(8);
+        row->addChild(std::move(box));
+        row->addChild(label(tr(words), textSize(TextRole::Body), ThemeRole::Text));
+        return row;
+    }
+
     // One of the person's own folders, as sharing has them: in the home, nothing hidden on the way.
     [[nodiscard]] bool shareable(const std::string& path) const {
         if (path.size() <= home_.size() + 1 || path.compare(0, home_.size() + 1, home_ + "/") != 0) return false;
@@ -1535,7 +1544,7 @@ private:
         return true;
     }
 
-    struct SharedOne { std::string name, path; bool writable = false; };
+    struct SharedOne { std::string name, path; bool writable = false, mine = false; };
     // Everything shared, one at a time (each answer is one), then `then`.
     void sharedList(std::function<void(std::vector<SharedOne>, bool others)> then,
                     std::shared_ptr<std::vector<SharedOne>> got = nullptr, uint32_t index = 0) {
@@ -1547,7 +1556,7 @@ private:
             std::memcpy(&e, m.payload_, sizeof(e));
             if (e.result_ == 0 && index < 64) {
                 got->push_back({std::string(e.name_, ::strnlen(e.name_, sizeof(e.name_))),
-                                std::string(e.path_, ::strnlen(e.path_, sizeof(e.path_))), e.writable_ != 0});
+                                std::string(e.path_, ::strnlen(e.path_, sizeof(e.path_))), e.writable_ != 0, e.mine_ != 0});
                 if (got->size() < e.total_) { sharedList(then, got, index + 1); return; }
             }
             then(*got, e.others_ != 0);
@@ -1594,13 +1603,16 @@ private:
             name->setAccessibilityLabel(tr("Name on the network"));
             name->setAutofocus(true);
             auto change = std::make_shared<CheckboxWidget>(shared && was->writable);
-            change->setAccessibilityLabel(tr("Others may change what's in it"));
+            change->setAccessibilityLabel(tr("It can be changed from other computers"));
+            auto mine = std::make_shared<CheckboxWidget>(shared && was->mine);
+            mine->setAccessibilityLabel(tr("Only I can open it"));
             auto says = label(tr("Other computers on this network can open it. They sign in with the name and sharing password of someone who uses this computer (Settings > Accounts)."),
                               textSize(TextRole::Body), ThemeRole::TextSecondary);
             says->setWrap(true);
-            auto send = [this, path, folder, name, change](bool stop) {
+            auto send = [this, path, folder, name, change, mine](bool stop) {
                 SharingFolder f{};
                 f.writable_ = change->checked() ? 1 : 0;
+                f.mine_ = mine->checked() ? 1 : 0;
                 const std::string n = name->text();
                 if (!stop && n.empty()) { say("A name is needed."); return; }
                 std::strncpy(f.name_, n.c_str(), sizeof(f.name_) - 1);
@@ -1625,13 +1637,8 @@ private:
             row.push_back(go);
             card({std::make_shared<TextWidget>(trf("Share “{0}”", {files::shown(folder)}), textSize(TextRole::Title)), says,
                   label(tr("Name on the network"), textSize(TextRole::Body), ThemeRole::TextSecondary), name,
-                  [&] {
-                      auto row = std::make_shared<FlexRow>();
-                      row->setGap(8);
-                      row->addChild(change);
-                      row->addChild(label(tr("Others may change what's in it"), textSize(TextRole::Body), ThemeRole::Text));
-                      return std::static_pointer_cast<Widget>(row);
-                  }(),
+                  checkRow(change, "It can be changed from other computers"),
+                  checkRow(mine, "Only I can open it (from another computer, with my sharing password)"),
                   buttons(std::move(row))}, [] {});
             typing_ = true;
         });
