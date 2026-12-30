@@ -189,6 +189,11 @@ public:
         });
         AppSettings::load("desk.size", [this](const std::string& v) { grid_.size = desk::sizeOf(v); place(); });
         AppSettings::load("desk.show", [this](const std::string& v) { shown_ = v != "0"; place(); });
+        AppSettings::load("desk.sort", [this](const std::string& v) {
+            if (desk::sortOf(v) == sort_) return;
+            sort_ = desk::sortOf(v);
+            again();
+        });
         look();
     }
 
@@ -228,9 +233,11 @@ private:
                 if (std::find(picked.begin(), picked.end(), entries_[i].name) != picked.end()) picked_[i] = true;
                 if (entries_[i].name == current) current_ = i;
             }
-            // What's gone keeps no place.
+            // What's gone keeps no place. (While files are being brought here, one that has
+            // a place may still be on its way.)
+            std::erase_if(pictures_, [this](const auto& p) { return std::none_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.name == p.first; }); });
             bool forgot = false;
-            for (auto it = kept_.begin(); it != kept_.end();) {
+            for (auto it = kept_.begin(); !job_ && !starting_ && it != kept_.end();) {
                 const bool there = std::any_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.name == it->first; });
                 if (there) ++it; else { it = kept_.erase(it); forgot = true; }
             }
@@ -523,6 +530,7 @@ private:
                 if (!grid_.fits(c)) break;
                 kept_[lastOf(paths[k])] = c;
             }
+            keep();
             std::vector<std::string> with{dir_};
             with.insert(with.end(), paths.begin(), paths.end());
             run(changeable ? FilesVerb::Move : FilesVerb::Copy, with);
@@ -545,6 +553,7 @@ private:
     }
     [[nodiscard]] std::vector<size_t> picked() const {
         std::vector<size_t> out;
+        if (!shown_) return out;                          // (the keys do nothing to icons that aren't seen)
         for (size_t i = 0; i < picked_.size(); ++i) if (picked_[i]) out.push_back(i);
         if (out.empty() && current_ < entries_.size()) out.push_back(current_);
         return out;
@@ -558,7 +567,7 @@ private:
         if (p.empty()) return;
         if (p.size() == 1) {
             const Entry& e = entries_[p[0]];
-            XApplication::announce(files::shown(e.name) + ", " + kindWords(desk::kindOf(e.name, e.folder())));
+            XApplication::announce(files::shown(e.name) + ", " + fbx::xkit::tr(kindWords(desk::kindOf(e.name, e.folder()))));
         } else {
             XApplication::announce(fbx::xkit::trf("{0} items selected", {std::to_string(p.size())}));
         }
@@ -583,7 +592,7 @@ private:
             if (r.error) { Toast::show(inWords(r.text)); return; }
             cut_ = verb == FilesVerb::Move ? paths : std::vector<std::string>{};
             place();
-            const std::string what = n == 1 ? "“" + files::shown(lastOf(paths[0])) + "”" : std::to_string(n) + " items";
+            const std::string what = n == 1 ? "“" + files::shown(lastOf(paths[0])) + "”" : fbx::xkit::trf("{0} items", {std::to_string(n)});
             Toast::show(fbx::xkit::trf(verb == FilesVerb::Move ? "{0} will move where you paste." : "{0} copied.", {what}));
         });
     }
@@ -636,6 +645,7 @@ private:
         if (job_ || starting_) { Toast::show("Wait until what's being done is finished."); return; }
         starting_ = true;
         verb_ = verb;
+        onto_desktop_ = !with.empty() && with[0] == dir_;
         files::call(FilesOpcode::Start, FilesJob{verb}, with, [this](files::Reply r) {
             starting_ = false;
             if (r.error) { Toast::show(inWords(r.text)); return; }
@@ -661,7 +671,7 @@ private:
             dropCard();
         };
         Widgets in{std::make_shared<TextWidget>(fbx::xkit::tr("That name is taken"), textSize(TextRole::Title)),
-                   std::make_shared<TextWidget>(fbx::xkit::trf("“{0}” is on the desktop already.", {files::shown(e.text_)}), textSize(TextRole::Subtitle))};
+                   std::make_shared<TextWidget>(fbx::xkit::trf(onto_desktop_ ? "“{0}” is on the desktop already." : "“{0}” is there already.", {files::shown(e.text_)}), textSize(TextRole::Subtitle))};
         if (e.items_ > 1) {
             auto same = std::make_shared<FlexRow>(Widgets{rest, std::make_shared<TextWidget>(fbx::xkit::tr("Do the same for the others"), textSize(TextRole::Body))});
             same->setGap(8);
@@ -675,12 +685,12 @@ private:
 
     void rename(size_t i) {
         if (i >= entries_.size()) return;
-        const std::string path = pathOf(i), was = files::shown(entries_[i].name);
+        const std::string path = pathOf(i), name = entries_[i].name, was = files::shown(name);
         auto field = std::make_shared<TextInputWidget>(was);
         field->setFixedSize(260, 36);
         field->setAutofocus(true);
         field->setAccessibilityLabel(fbx::xkit::trf("New name for {0}", {was}));
-        auto done = [this, field, path, was, cell = cells_[i]] {
+        auto done = [this, field, path, name, was, cell = cells_[i]] {
             const std::string s = field->text();
             if (s.empty() || s == "." || s == ".." || s.find('/') != std::string::npos) {
                 Toast::show(s.empty() ? "A name is needed." : "A name can't be “.” or “..”, or have “/” in it.");
@@ -688,13 +698,13 @@ private:
             }
             dropCard();
             if (s == was) return;
-            files::call(FilesOpcode::Rename, {path, s}, [this, s, was, cell](files::Reply r) {
+            files::call(FilesOpcode::Rename, {path, s}, [this, name, cell](files::Reply r) {
                 if (r.error) { Toast::show(inWords(r.text)); return; }
-                kept_.erase(was);
-                kept_[s] = cell;                              // (it stays where it was)
+                kept_.erase(name);
+                kept_[r.text] = cell;                              // (it stays where it was)
                 keep();
                 can_undo_ = true;
-                then_pick_ = s;
+                then_pick_ = r.text;
                 again();
             });
         };
@@ -783,6 +793,8 @@ private:
         m.push_back({tick(shown_, "Show desktop icons"), [this] {
             shown_ = !shown_;
             AppSettings::save("desk.show", shown_ ? "1" : "0");
+            picked_.assign(entries_.size(), false);
+            current_ = kNone;
             place();
         }});
         m.push_back(MenuItem::sep());
@@ -811,6 +823,7 @@ private:
     }
     void sortBy(desk::SortBy by) {
         sort_ = by;
+        AppSettings::save("desk.sort", desk::sortText(by));
         std::stable_sort(entries_.begin(), entries_.end(), [by](const Entry& a, const Entry& b) { return desk::before(a, b, by); });
         picked_.assign(entries_.size(), false);
         current_ = kNone;
@@ -840,13 +853,13 @@ private:
                 case 45: hold(FilesVerb::Move); return true;                   // X
                 case 47: paste(); return true;                                 // V
                 case 44: if (can_undo_) undo(); return true;                   // Z
-                case 30: picked_.assign(entries_.size(), true); place(); say(); return true;   // A
+                case 30: if (shown_) picked_.assign(entries_.size(), true); place(); say(); return true;   // A
                 case 49: if (shift) { make(true, firstFree()); return true; } return false;    // Shift+N
                 default: return false;
             }
         }
         const auto arrow = [this](desk::Way w) {
-            if (entries_.empty()) return;
+            if (entries_.empty() || !shown_) return;
             const auto to = desk::step(cells_, current_, w);
             if (to) pickOnly(*to);
             else if (current_ >= entries_.size()) pickOnly(0);
@@ -950,7 +963,7 @@ private:
     int config_fd_ = -1;
     desk::Grid grid_{1920.0f, 1080.0f - kTaskbar, desk::Size::Medium};
     desk::SortBy sort_ = desk::SortBy::Name;
-    bool shown_ = true, busy_ = false, made_ = false, asking_picture_ = false, can_undo_ = false, starting_ = false;
+    bool shown_ = true, busy_ = false, made_ = false, asking_picture_ = false, can_undo_ = false, starting_ = false, onto_desktop_ = false;
     std::vector<Entry> entries_;
     std::vector<desk::Cell> cells_;
     std::vector<bool> picked_, band_had_;

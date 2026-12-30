@@ -96,6 +96,11 @@ TEST(DesktopGrid, SortByNameDateSizeAndTypeFoldersFirst) {
     EXPECT_EQ("", ending("README"));
 }
 
+TEST(DesktopGrid, TheOrderIsKeptAndReadBack) {
+    for (const SortBy by : {SortBy::Name, SortBy::Date, SortBy::Size, SortBy::Type}) EXPECT_EQ(by, sortOf(sortText(by)));
+    EXPECT_EQ(SortBy::Name, sortOf(""));
+}
+
 TEST(DesktopGrid, ABoxPicksTheIconsItTouches) {
     const Grid g = screen();
     const std::vector<Cell> cells{{0, 0}, {0, 1}, {1, 0}, {3, 3}};
@@ -124,6 +129,11 @@ TEST(DesktopGrid, KindsByTheEnding) {
     EXPECT_EQ(Kind::Video, kindOf("film.mkv", false));
     EXPECT_EQ(Kind::Archive, kindOf("x.tar.gz", false));
     EXPECT_EQ(Kind::Text, kindOf("New Text Document.txt", false));
+    EXPECT_EQ(Kind::Picture, kindOf("scan.TIFF", false));
+    EXPECT_EQ(Kind::Music, kindOf("a.oga", false));
+    EXPECT_EQ(Kind::Video, kindOf("a.mpeg", false));
+    EXPECT_EQ(Kind::Archive, kindOf("a.rar", false));
+    EXPECT_EQ(Kind::Text, kindOf("a.yaml", false));
     EXPECT_EQ(Kind::Other, kindOf("thing", false));
     EXPECT_TRUE(hasPicture("photo.jpeg"));
     EXPECT_FALSE(hasPicture("drawing.svg"));

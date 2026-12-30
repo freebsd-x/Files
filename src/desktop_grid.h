@@ -114,6 +114,8 @@ inline std::string keptText(const std::map<std::string, Cell>& kept) {
 // "Sort by": folders first, then by name, date (the latest first), size (the largest
 // first) or type (the ending of the name, then the name).
 enum class SortBy : uint8_t { Name, Date, Size, Type };
+inline std::string sortText(SortBy by) { return by == SortBy::Date ? "date" : by == SortBy::Size ? "size" : by == SortBy::Type ? "type" : "name"; }
+inline SortBy sortOf(const std::string& s) { return s == "date" ? SortBy::Date : s == "size" ? SortBy::Size : s == "type" ? SortBy::Type : SortBy::Name; }
 inline std::string ending(const std::string& name) {
     const size_t dot = name.rfind('.');
     if (dot == std::string::npos || dot == 0) return {};
@@ -177,11 +179,11 @@ inline Kind kindOf(const std::string& name, bool folder) {
     auto any = [&e](std::initializer_list<const char*> list) {
         return std::any_of(list.begin(), list.end(), [&e](const char* x) { return e == x; });
     };
-    if (any({"png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"})) return Kind::Picture;
-    if (any({"mp3", "flac", "ogg", "opus", "wav", "m4a", "aac"})) return Kind::Music;
-    if (any({"mp4", "mkv", "webm", "mov", "avi", "m4v"})) return Kind::Video;
-    if (any({"zip", "tar", "gz", "tgz", "xz", "txz", "bz2", "7z", "zst"})) return Kind::Archive;
-    if (any({"txt", "md", "log", "conf", "ini", "json", "csv", "c", "cc", "h", "py", "sh"})) return Kind::Text;
+    if (any({"png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "heif", "avif", "jxl", "ico"})) return Kind::Picture;
+    if (any({"mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "oga", "wma", "aif", "aiff", "ape", "wv", "mka"})) return Kind::Music;
+    if (any({"mp4", "mkv", "webm", "mov", "avi", "m4v", "mpg", "mpeg", "m2ts", "wmv", "flv", "ogv", "3gp"})) return Kind::Video;
+    if (any({"zip", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz", "7z", "zst", "rar", "iso"})) return Kind::Archive;
+    if (any({"txt", "md", "log", "conf", "ini", "json", "csv", "c", "cc", "cpp", "h", "hpp", "py", "sh", "js", "ts", "css", "html", "xml", "yml", "yaml", "toml", "rs", "go", "diff", "patch"})) return Kind::Text;
     return Kind::Other;
 }
 // Small pictures of it are asked for: a PNG or JPEG.
