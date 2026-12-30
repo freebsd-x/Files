@@ -1,6 +1,6 @@
 #include "desktop.h"
 #include "files_view.h"
-#include "spoken.h"
+#include "xkit/files_spoken.h"
 #include "open_with.h"
 #include "xkit/translator.h"
 #include "xkit/app_settings.h"

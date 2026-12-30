@@ -7,7 +7,7 @@
 #include "desktop.h"
 #include "desktop_grid.h"
 #include "open_with.h"
-#include "spoken.h"
+#include "xkit/files_spoken.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
 #include "xkit/element.h"

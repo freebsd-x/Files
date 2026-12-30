@@ -1,5 +1,5 @@
 #include "../src/files_view.h"
-#include "../src/spoken.h"
+#include "xkit/files_spoken.h"
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <vector>
@@ -136,6 +136,19 @@ TEST(FilesView, SentencesInTheDesktopsLanguage) {
     EXPECT_EQ("“{0} x” 등 항목 12개를 복사하지 못했습니다. 공간이 부족합니다.", spoken("12 items couldn't be copied. “{0} x”: There isn't enough room.", ko));
     EXPECT_EQ("항목 2개를 옮겼습니다. 중지했습니다.", spoken("2 items moved. Stopped.", ko));
     EXPECT_EQ("12바이트", spoken("12 bytes", ko));
+    // Of an archive (archive_ops.cc): every part of it, and none left in English.
+    auto marked = [](std::string_view t) { return "<" + std::string(t) + ">"; };
+    auto known = [&](std::string_view t) -> std::string {
+        for (const char* k : {"“{0}” couldn't be extracted.", "It needs a password.", "Extracted {0} items.", "Packed.",
+                              "“{0}” was left out.", "{0} files were left out, “{1}” first.", "It isn't an ordinary file.",
+                              "Stopped.", "Nothing was packed."}) if (t == k) return marked(t);
+        return std::string(t);
+    };
+    EXPECT_EQ("<“a.zip” couldn't be extracted.> <It needs a password.>", spoken("“a.zip” couldn't be extracted. It needs a password.", known));
+    EXPECT_EQ("<Extracted 12 items.> <3 files were left out, “b c” first.> <It isn't an ordinary file.>",
+              spoken("Extracted 12 items. 3 files were left out, “b c” first. It isn't an ordinary file.", known));
+    EXPECT_EQ("<Packed.> <“d” was left out.> <It isn't an ordinary file.>", spoken("Packed. “d” was left out. It isn't an ordinary file.", known));
+    EXPECT_EQ("<Stopped.> <Nothing was packed.>", spoken("Stopped. Nothing was packed.", known));
     EXPECT_EQ("Something else.", spoken("Something else.", ko));
     EXPECT_EQ("some items moved.", spoken("some items moved.", ko));
     EXPECT_EQ("", spoken("", ko));
