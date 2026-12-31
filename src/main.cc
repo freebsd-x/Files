@@ -1569,10 +1569,9 @@ private:
         for (const char c : folder) {
             const unsigned char u = static_cast<unsigned char>(c);
             if (u < 0x20 || u == 0x7f || std::strchr("\\/:*?\"<>|\t", c)) continue;
-            if (out.size() >= 47) break;
             out += c;
         }
-        while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80 && out.size() == 47) out.pop_back();
+        out = fbx::shared::personal::cut(out, sizeof(SharingFolder::name_) - 1);   // (not half a letter)
         return out.empty() ? "Shared" : out;
     }
 
@@ -1615,7 +1614,7 @@ private:
                 f.mine_ = mine->checked() ? 1 : 0;
                 const std::string n = name->text();
                 if (!stop && n.empty()) { say("A name is needed."); return; }
-                std::strncpy(f.name_, n.c_str(), sizeof(f.name_) - 1);
+                fbx::shared::personal::put(f.name_, n);
                 std::strncpy(f.path_, path.c_str(), sizeof(f.path_) - 1);
                 if (path.size() >= sizeof(f.path_)) { say("That folder's path is too long to share."); return; }
                 dropCard();
