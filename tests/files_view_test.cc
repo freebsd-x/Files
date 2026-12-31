@@ -27,6 +27,10 @@ TEST(FilesView, NamesAsPeopleSortThem) {
     EXPECT_LT(compareNames("a", "a1"), 0);
     EXPECT_LT(compareNames("가", "나"), 0);
     EXPECT_LT(compareNames("z", "가"), 0);
+    EXPECT_LT(compareNames("cafe\u0301 1", "café 2"), 0);           // (one from a Mac beside one typed here)
+    EXPECT_LT(compareNames("café 2", "cafe\u0301 10"), 0);
+    EXPECT_LT(compareNames("cafz", "cafe\u0301"), 0);
+    EXPECT_NE(0, compareNames("café", "cafe\u0301"));              // two files, both shown
     EXPECT_EQ(0, compareNames("x 07", "x 07"));
     EXPECT_NE(0, compareNames("x 07", "x 7"));
     EXPECT_EQ(-compareNames("x 7", "x 07"), compareNames("x 07", "x 7"));
@@ -61,6 +65,7 @@ TEST(FilesView, Filter) {
     EXPECT_TRUE(matches("Holiday Photo.JPG", "jpg hol"));
     EXPECT_FALSE(matches("Holiday Photo.JPG", "photo png"));
     EXPECT_TRUE(matches("휴가 사진.jpg", "사진"));
+    EXPECT_TRUE(matches("Cafe\u0301 Vie\u0323\u0302t.txt", "việt café"));    // (from a Mac)
     EXPECT_TRUE(matches("CAFÉ Отчёт.pdf", "café отчёт"));
     EXPECT_TRUE(matches("café.pdf", "CAFÉ"));
     EXPECT_TRUE(matches("\u1112\u1172\u1100\u1161 \u1109\u1161\u110C\u1175\u11AB.jpg", "사진"));   // (from a Mac)
