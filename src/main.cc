@@ -326,7 +326,15 @@ private:
     [[nodiscard]] bool inTrash() const { return at_ == kTrash; }
     [[nodiscard]] bool snapshotList() const { return !snapshots_.empty() && at_ == snapshots_; }
     [[nodiscard]] bool inSnapshot() const { return !snapshots_.empty() && at_.starts_with(snapshots_ + "/"); }
-    [[nodiscard]] bool changeable() const { return !inTrash() && !snapshotList() && !inSnapshot(); }
+    [[nodiscard]] bool changeable() const { return !inTrash() && !snapshotList() && !inSnapshot() && !onlyLooking(); }
+    // In the rest of the computer, which one who administers it may look at and not change
+    // here: not the home folder, /tmp, a drive, a phone or a share.
+    [[nodiscard]] bool onlyLooking() const {
+        if (inTrash() || at_.empty()) return false;
+        for (const std::string& ours : {home_, std::string("/tmp"), std::string("/media"), std::string("/network")})
+            if (!ours.empty() && (at_ == ours || at_.starts_with(ours + "/"))) return at_ == "/media" || at_ == "/network";
+        return deviceOf(at_).empty();
+    }
 
     [[nodiscard]] std::string pathOf(size_t i) const {
         const Entry& e = entries_[i];
@@ -1012,7 +1020,7 @@ private:
                 if (way == Way::Typed) (void)XApplication::focusWidget(path_);   // (to be put right)
                 const char* none = way == Way::Typed && r.error == ENOENT ? "There's no folder or file at that path." : nullptr;
                 if (auto& gone = way == Way::Back ? back_ : forward_; (way == Way::Back || way == Way::Forward) && !gone.empty()) { gone.pop_back(); showAlong(); }   // (the next time: the one before it)
-                say(r.error == EACCES && !path.starts_with("/network/") ? "Files can look in your home folder, /tmp, snapshots and drives." : none ? none : r.text);
+                say(none ? none : r.text);
                 return;
             }
             const bool same = path == at_;
