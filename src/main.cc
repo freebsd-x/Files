@@ -16,6 +16,7 @@
 #include "xkit/overlay.h"
 #include "xkit/theme.h"
 #include "xkit/toast.h"
+#include "xkit/open_files.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -242,6 +243,7 @@ public:
         });
         XApplication::setOnShortcut([this](const InputMessage& e) { return key(e); });
         XApplication::setOnFrame([this] {                   // a drive plugged in, or gone
+            open_now_.say({at_.starts_with("/network/") ? "" : at_});
             fitColumns();
             keepUp();
             const auto now = std::chrono::steady_clock::now();
@@ -1844,6 +1846,7 @@ private:
     static constexpr const char* kUsual[] = {"Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"};
     static constexpr float kSide = 264.0f;
 
+    OpenFilesNow open_now_;
     std::string home_, home_in_, snapshots_, at_, counted_;
     std::vector<std::string> top_;     // what is at the top of this computer
     std::vector<Entry> all_, entries_;          // the folder; what's shown of it, in its order
